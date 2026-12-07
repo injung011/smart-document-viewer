@@ -144,7 +144,7 @@ public class ScreenshotTest {
         SystemClock.sleep(2500);
         js("document.getElementById('noteBtn').click()");
         SystemClock.sleep(400);
-        drag(0.12f, 0.10f, 0.80f, 0.20f);
+        drag(0.10f, 0.16f, 0.80f, 0.30f);
         SystemClock.sleep(2000);
         js("document.getElementById('edText').value='제목 색을 더 진하게 해 주세요.'");
         shot("09-comment-editor");
