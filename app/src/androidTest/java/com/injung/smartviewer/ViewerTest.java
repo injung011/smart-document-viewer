@@ -18,4 +18,28 @@ public class ViewerTest {
  @Test public void sheetReadsCells()throws Exception{String h=OfficePreview.render(new ByteArrayInputStream(fixture("xl/worksheets/sheet1.xml","<worksheet xmlns='urn:x'><sheetData><row><c r='A1'><v>42</v></c></row></sheetData></worksheet>")),".xlsx");assertTrue(h.contains("<td>42</td>"));}
  @Test public void invalidZipRejected()throws Exception{try{OfficePreview.render(new ByteArrayInputStream(new byte[]{1,2,3}),".docx");fail();}catch(IOException expected){}}
  @Test public void homeWorksDuringRead()throws Exception{Instrumentation i=InstrumentationRegistry.getInstrumentation();Intent intent=new Intent(i.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);MainActivity a=(MainActivity)i.startActivitySync(intent);File f=new File(a.getCacheDir(),"test.docx");try(FileOutputStream out=new FileOutputStream(f)){out.write(fixture("word/document.xml","<w:document xmlns:w='urn:w'><w:body><w:p><w:r><w:t>sample</w:t></w:r></w:p></w:body></w:document>"));}i.runOnMainSync(()->{a.open(Uri.fromFile(f));a.home();assertFalse(a.inDocument);assertEquals("스마트 문서 뷰어",a.title.getText().toString());});i.waitForIdleSync();i.runOnMainSync(()->a.finish());f.delete();}
+
+ @Test public void actualOpenAndBack()throws Exception{
+  Instrumentation i=InstrumentationRegistry.getInstrumentation();
+  Intent intent=new Intent(i.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+  MainActivity a=(MainActivity)i.startActivitySync(intent);
+  File f=new File(a.getCacheDir(),"open-test.docx");
+  File pdf=new File(a.getCacheDir(),"open-test.pdf");
+  try{
+   try(FileOutputStream out=new FileOutputStream(f)){out.write(fixture("word/document.xml","<w:document xmlns:w='urn:w'><w:body><w:p><w:r><w:t>테스트 문서</w:t></w:r></w:p></w:body></w:document>"));}
+   i.runOnMainSync(()->a.open(Uri.fromFile(f)));
+   awaitStatus(i,a,"Office 미리보기");
+   i.runOnMainSync(()->{assertNotNull(a.web);assertNotNull(a.activeFile);assertTrue(a.activeFile.length()>0);a.onBackPressed();assertFalse(a.inDocument);assertNull(a.web);});
+   try(PdfDocument doc=new PdfDocument();FileOutputStream out=new FileOutputStream(pdf)){PdfDocument.Page p=doc.startPage(new PdfDocument.PageInfo.Builder(300,400,1).create());p.getCanvas().drawText("PDF sample",20,30,new android.graphics.Paint());doc.finishPage(p);doc.writeTo(out);}
+   i.runOnMainSync(()->a.open(Uri.fromFile(pdf)));
+   awaitStatus(i,a,"1 / 1");
+   i.runOnMainSync(()->{a.onBackPressed();assertFalse(a.inDocument);});
+  }finally{i.runOnMainSync(()->a.finish());f.delete();pdf.delete();}
+ }
+ void awaitStatus(Instrumentation i,MainActivity a,String expected)throws Exception{
+  long until=android.os.SystemClock.elapsedRealtime()+20000;
+  while(android.os.SystemClock.elapsedRealtime()<until){String[] s={""};i.runOnMainSync(()->s[0]=a.status.getText().toString());if(s[0].startsWith(expected))return;if(s[0].equals("열기 실패"))throw new AssertionError("문서 열기 실패");Thread.sleep(100);}
+  throw new AssertionError("Timed out: "+expected);
+ }
+
 }
