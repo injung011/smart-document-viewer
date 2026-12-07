@@ -6,7 +6,7 @@
 html,body{margin:0;height:100%;overflow:hidden;background:var(--stage);color:var(--ink);
   font-family:"Noto Sans CJK KR","Noto Sans KR","Malgun Gothic",sans-serif}
 #stage{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-x pan-y}
-#content{transform-origin:0 0;padding:12px 0 110px;min-width:100%;width:max-content;
+#content{position:relative;transform-origin:0 0;padding:12px 0 110px;min-width:100%;width:max-content;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #content.flow{width:100%}
 
@@ -44,7 +44,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--stage);color:var
 
 /* read-aloud highlight */
 ::highlight(tts){background-color:var(--mark);color:inherit}
-.ttsmark{position:absolute;background:var(--mark);mix-blend-mode:multiply;border-radius:2px;pointer-events:none}
+.ttsmark{position:absolute;z-index:5;background:var(--mark);mix-blend-mode:multiply;border-radius:2px;pointer-events:none}
 .docdark .ttsmark{mix-blend-mode:screen;background:rgba(255,214,0,.35)}
 
 /* chrome */

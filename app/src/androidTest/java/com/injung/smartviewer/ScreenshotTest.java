@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -78,6 +79,17 @@ public class ScreenshotTest {
         inst.runOnMainSync(() -> { if (a.web != null) a.web.evaluateJavascript(code, null); });
     }
 
+    void longPress(float fx, float fy) {
+        int[] loc = new int[2];
+        int[] size = new int[2];
+        inst.runOnMainSync(() -> { a.body.getLocationOnScreen(loc); size[0] = a.body.getWidth(); size[1] = a.body.getHeight(); });
+        float x = loc[0] + size[0] * fx, y = loc[1] + size[1] * fy;
+        long t = SystemClock.uptimeMillis();
+        inst.sendPointerSync(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0));
+        SystemClock.sleep(800);
+        inst.sendPointerSync(MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0));
+    }
+
     void close() {
         inst.runOnMainSync(() -> a.finish());
         SystemClock.sleep(500);
@@ -92,7 +104,7 @@ public class ScreenshotTest {
         js("document.getElementById('more').click()");
         shot("03-menu-light");
         js("document.getElementById('more').click();document.getElementById('speak').click()");
-        SystemClock.sleep(3000);
+        SystemClock.sleep(1200);
         shot("04-read-aloud-pptx");
         close();
     }
@@ -102,10 +114,11 @@ public class ScreenshotTest {
         launch("dark");
         shot("05-home-dark");
         openAndWait("sample.pdf");
+        SystemClock.sleep(2500);
         shot("06-pdf-dark");
-        js("document.getElementById('speak').click()");
-        SystemClock.sleep(3000);
-        shot("07-read-aloud-pdf");
+        longPress(0.5f, 0.42f);
+        SystemClock.sleep(1500);
+        shot("07-long-press-pdf");
         inst.runOnMainSync(() -> a.home());
         openAndWait("sample.docx");
         js("var c=document.getElementById('docDark');c.checked=true;c.dispatchEvent(new Event('change'))");

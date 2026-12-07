@@ -108,16 +108,21 @@ async function pdfSentences(p){
 }
 
 // ---------------------------------------------------------------- highlight
-const hasHL = !!(window.CSS && CSS.highlights && window.Highlight);
 function clearMark(){
-  if (hasHL) CSS.highlights.delete('tts');
   content.querySelectorAll('.ttsmark').forEach(m => m.remove());
 }
 function mark(s){
   clearMark(); if (!s) return;
   const sr = stage.getBoundingClientRect(); let top = null, bottom = null;
   if (s.range){
-    if (hasHL) CSS.highlights.set('tts', new Highlight(s.range));
+    // draw boxes over the line fragments (works on every WebView version)
+    const cr = content.getBoundingClientRect();
+    for (const r of s.range.getClientRects()){
+      if (r.width < 1 || r.height < 1) continue;
+      const d = document.createElement('div'); d.className = 'ttsmark';
+      Object.assign(d.style, { left: (r.left - cr.left - 1) + 'px', top: (r.top - cr.top - 1) + 'px', width: (r.width + 2) + 'px', height: (r.height + 2) + 'px' });
+      content.appendChild(d);
+    }
     const r = s.range.getBoundingClientRect(); top = r.top; bottom = r.bottom;
   } else if (s.rects){
     const pg = S.pageEls()[s.page - 1]; if (!pg) return;
@@ -186,7 +191,7 @@ function save(){ native.pref('pos', R.unit + ':' + R.idx); }
 
 function setPlaying(on){
   R.playing = on;
-  $('icPlay').hidden = on; $('icPause').hidden = !on;
+  $('icPlay').toggleAttribute('hidden', on); $('icPause').toggleAttribute('hidden', !on); // SVG has no .hidden property
   $('ttsPlay').setAttribute('aria-label', on ? '일시정지' : '읽기');
   $('speak').classList.toggle('on', R.open);
 }
