@@ -90,11 +90,11 @@ public class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        applyTheme();
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         setContentView(root);
+        applyTheme(); // needs the window's decor view, so after setContentView
 
         header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
