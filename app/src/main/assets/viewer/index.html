@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>문서</title>
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<div id="stage"><div id="content"></div></div>
+
+<div id="loading"><div class="spin"></div><p id="loadingText">문서 여는 중…</p></div>
+<div id="error" hidden><div class="errcard"><h2>문서를 열 수 없어요</h2><p id="errorText"></p></div></div>
+
+<div id="bar" hidden>
+  <button id="prev" aria-label="이전 페이지">‹</button>
+  <button id="pageBtn" aria-label="페이지 이동"><span id="pageNow">1</span> / <span id="pageCount">1</span></button>
+  <button id="next" aria-label="다음 페이지">›</button>
+  <span class="sep"></span>
+  <button id="zoomOut" aria-label="축소">−</button>
+  <button id="zoomLabel" aria-label="화면 맞춤">100%</button>
+  <button id="zoomIn" aria-label="확대">+</button>
+  <span class="sep" id="showSep"></span>
+  <button id="present" aria-label="슬라이드쇼">▶</button>
+</div>
+
+<div id="picker" hidden><span id="pickLabel"></span><input id="pickRange" type="range" min="1" max="1" value="1" aria-label="페이지 선택"></div>
+<div id="sheetTabs" hidden></div>
+<div id="notice" hidden></div>
+
+<div id="show" hidden>
+  <div id="showStage"></div>
+  <div id="showCount"></div>
+  <button id="showClose" aria-label="닫기">✕</button>
+</div>
+
+<script src="lib/jszip.min.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>

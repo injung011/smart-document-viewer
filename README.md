@@ -1,2 +1,39 @@
-# smart-document-viewer
-document viewer apk app
+# 스마트 문서 뷰어 (smart-document-viewer)
+
+인터넷 없이 휴대폰 안에서만 문서를 여는 안드로이드 뷰어 앱입니다.
+
+| 형식 | 표시 방식 |
+|---|---|
+| PDF | 원본 그대로 (pdf.js) · 한글 글꼴 맵 내장 |
+| PPTX | 슬라이드 모양 그대로 (도형·이미지·표·차트) · 슬라이드쇼 |
+| DOCX | 페이지 모양 그대로 (표·이미지·머리글/바닥글) |
+| XLSX · XLS · CSV · ODS | 표 + 시트 탭 · 병합 셀 · 한글 XLS(cp949) |
+| DOC · PPT (예전 형식) | 글자만 추출해서 표시 |
+| TXT | UTF-8 / EUC-KR 자동 인식 |
+
+## 설치 / 업데이트
+1. 휴대폰에서 **Releases → latest** 페이지를 열고 `smart-document-viewer-1.0.N.apk`를 누릅니다.
+2. 처음 한 번만 「출처를 알 수 없는 앱 설치」를 허용합니다.
+3. 새 버전도 같은 방법으로 설치하면 지우지 않고 업데이트됩니다 (서명 키 고정, versionCode 자동 증가).
+
+> v0.4 이하에서 올라올 때는 서명 키가 달라서 **한 번만** 기존 앱을 지우고 설치해야 합니다.
+
+## 구조
+- `MainActivity.java` – 파일 받기(열기/공유/연결 프로그램), 최근 문서, 홈·뒤로가기, 취소.
+  파일을 앱 전용 캐시로 복사한 뒤 WebView 안의 렌더링 엔진에 넘깁니다.
+  앱에는 **INTERNET 권한이 없고**, WebView의 외부 요청은 모두 차단됩니다.
+- `assets/viewer/` – 오프라인 렌더링 엔진 (index.html · viewer.js · viewer.css)
+  - `lib/pdfjs` pdf.js 3.11.174 (Apache-2.0)
+  - `lib/pptx-preview.umd.js` pptx-preview 1.0.7 (ISC)
+  - `lib/docx-preview.min.js` docx-preview 0.3.6 + `lib/jszip.min.js` 3.10.1 (Apache-2.0 / MIT)
+  - `lib/xlsx.full.min.js` SheetJS CE 0.18.5 (Apache-2.0) – XLS/XLSX/CSV, DOC·PPT용 OLE 읽기
+- 확대/축소는 엔진이 직접 다시 그리기 때문에 크게 키워도 글자가 선명합니다 (두 손가락, 두 번 탭, +/− 버튼).
+
+## 빌드
+GitHub Actions(`.github/workflows/build.yml`)가 푸시할 때마다 APK를 만들고 에뮬레이터 테스트를 돌립니다.
+`main` 브랜치에 푸시되면 APK가 Releases의 `latest`에 올라갑니다.
+
+### 서명 키
+`app/signing/viewer.keystore`(비밀번호 `smartviewer`)가 저장소에 들어 있어 누구나 같은 키로 서명할 수 있습니다.
+개인용으로는 문제없지만, 더 안전하게 하려면 비공개 키를 만들어 저장소 Secrets에
+`SIGNING_KEYSTORE_BASE64`, `SIGNING_PASSWORD`로 넣으면 그 키가 대신 쓰입니다 (키를 바꾸면 한 번 재설치 필요).
