@@ -172,6 +172,22 @@ public class ViewerTest {
     }
 
     @Test
+    public void importMergesCommentsOnce() throws Exception {
+        String hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        File store = new File(a.getFilesDir(), "notes/" + hash + ".json");
+        //noinspection ResultOfMethodCallIgnored
+        store.delete();
+        String data = "{\"v\":1,\"doc\":{\"name\":\"x.pdf\",\"hash\":\"" + hash + "\"},\"notes\":[{\"id\":\"n1\",\"page\":2,\"rect\":[0.1,0.2,0.3,0.1],\"text\":\"의견\"}]}";
+        String txt = "[스마트 문서 뷰어 · 검토 의견]\n의견 1 · 2쪽\n\nSDV-NOTES-V1\n" + data;
+        File f = file("의견.txt", txt.getBytes(StandardCharsets.UTF_8));
+        open(f);
+        awaitStatus("검토 의견 1개를 가져왔어요");
+        assertTrue(store.exists());
+        open(f); // second time: nothing new
+        awaitStatus("이미 가져온 의견");
+    }
+
+    @Test
     public void homeCancelsWhileLoading() throws Exception {
         File f = file("big.pdf", pdf(40));
         inst.runOnMainSync(() -> {

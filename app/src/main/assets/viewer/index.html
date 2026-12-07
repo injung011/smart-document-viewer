@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>문서</title>
+<script>
+  // apply theme before first paint
+  (function(){ var q = new URLSearchParams(location.search);
+    if (q.get('theme') === 'dark') document.documentElement.classList.add('dark');
+    if (q.get('docDark') === '1') document.documentElement.classList.add('docdark'); })();
+</script>
 <link rel="stylesheet" href="viewer.css">
 </head>
 <body>
@@ -11,17 +17,76 @@
 
 <div id="loading"><div class="spin"></div><p id="loadingText">문서 여는 중…</p></div>
 <div id="error" hidden><div class="errcard"><h2>문서를 열 수 없어요</h2><p id="errorText"></p></div></div>
+<div id="toast" hidden></div>
 
+<!-- read-aloud panel -->
+<div id="tts" hidden>
+  <div class="ttsrow">
+    <button id="ttsPrev" aria-label="이전 문장"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+    <button id="ttsPlay" class="big" aria-label="읽기"><svg id="icPlay" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg><svg id="icPause" viewBox="0 0 24 24" hidden><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+    <button id="ttsNext" aria-label="다음 문장"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+    <button id="ttsRate" aria-label="읽기 속도">1.0×</button>
+    <button id="ttsClose" aria-label="읽기 닫기"><svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z"/></svg></button>
+  </div>
+  <div class="ttsrow2">
+    <button id="ttsListen">화면 끄고 듣기</button>
+    <button id="ttsTimer">끄기 예약</button>
+  </div>
+  <p id="ttsHint">문장을 길게 누르면 거기부터 읽어요</p>
+</div>
+
+<!-- listen mode: black screen, lowest brightness -->
+<div id="listen" hidden>
+  <p id="listenText"></p>
+  <div class="lrow"><button id="listenPlay">일시정지</button><button id="listenNext">다음 문장</button></div>
+  <button id="listenExit">화면 보기</button>
+  <p class="lhint">전원 버튼으로 화면을 꺼도 계속 읽어요</p>
+</div>
+
+<!-- bottom bar -->
 <div id="bar" hidden>
   <button id="prev" aria-label="이전 페이지">‹</button>
   <button id="pageBtn" aria-label="페이지 이동"><span id="pageNow">1</span> / <span id="pageCount">1</span></button>
   <button id="next" aria-label="다음 페이지">›</button>
-  <span class="sep"></span>
-  <button id="zoomOut" aria-label="축소">−</button>
-  <button id="zoomLabel" aria-label="화면 맞춤">100%</button>
-  <button id="zoomIn" aria-label="확대">+</button>
-  <span class="sep" id="showSep"></span>
-  <button id="present" aria-label="슬라이드쇼">▶</button>
+  <span class="sep" id="pageSep"></span>
+  <button id="speak" aria-label="소리 내어 읽기"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg></button>
+  <button id="present" aria-label="슬라이드쇼"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+  <button id="noteBtn" aria-label="의견 달기" hidden><svg viewBox="0 0 24 24"><path d="M4 4h16v12H7l-3 3zM7 8v2h10V8zm0 3v2h7v-2z"/></svg></button>
+  <button id="more" aria-label="메뉴"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+</div>
+
+<!-- menu sheet -->
+<div id="sheet" hidden>
+  <div class="row"><span>확대</span>
+    <div class="seg"><button id="zoomOut" aria-label="축소">−</button><button id="zoomLabel" aria-label="화면 맞춤">100%</button><button id="zoomIn" aria-label="확대">+</button></div></div>
+  <button class="row rowbtn" id="noteListBtn"><span>검토 의견<small>그린 영역과 의견 모아 보기 · 보내기</small></span><b id="noteCount"></b></button>
+  <label class="row" for="docDark"><span>문서도 어둡게 보기<small>밤에 눈이 편하게 색을 뒤집어요</small></span>
+    <input type="checkbox" id="docDark" class="switch"></label>
+</div>
+
+<!-- comments: drawing layer, editor, list -->
+<div id="drawLayer" hidden></div>
+<div id="drawRect" hidden></div>
+<div id="drawHint" hidden><span>의견을 달 부분을 손가락으로 네모나게 그리세요</span><button id="drawCancel">취소</button></div>
+
+<div id="noteEd" hidden>
+  <p id="edTitle"></p>
+  <p id="edQuote"></p>
+  <textarea id="edText" rows="3" placeholder="의견을 적어 주세요"></textarea>
+  <div class="edrow">
+    <button id="edDictate">🎤 말로 적기 (말하면 글자로 바뀌어요)</button>
+  </div>
+  <div class="edrow end">
+    <button id="edDelete" class="ghost danger">삭제</button>
+    <span class="grow"></span>
+    <button id="edCancel" class="ghost">취소</button>
+    <button id="edSave" class="primary">저장</button>
+  </div>
+</div>
+
+<div id="noteList" hidden>
+  <div class="nlhead"><b id="nlTitle">검토 의견</b><button id="nlExport">내보내기</button><button id="nlClose" aria-label="닫기">✕</button></div>
+  <div id="nlItems"></div>
 </div>
 
 <div id="picker" hidden><span id="pickLabel"></span><input id="pickRange" type="range" min="1" max="1" value="1" aria-label="페이지 선택"></div>
@@ -36,5 +101,7 @@
 
 <script src="lib/jszip.min.js"></script>
 <script src="viewer.js"></script>
+<script src="reader.js"></script>
+<script src="notes.js"></script>
 </body>
 </html>

@@ -43,12 +43,14 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: gradle connectedDebugAndroidTest --no-daemon
+          script: bash ci/emulator.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: android-test-results
-          path: app/build/outputs/androidTest-results/
+          path: |
+            instrument.txt
+            shots/
           if-no-files-found: ignore
 
       - name: Name the APK
