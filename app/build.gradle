@@ -1,2 +1,17 @@
 plugins { id 'com.android.application' version '8.7.3' }
-android { namespace 'com.injung.smartviewer'; compileSdk 35; defaultConfig { applicationId 'com.injung.smartviewer'; minSdk 26; targetSdk 34; versionCode 1; versionName '0.1' } }
+android {
+ namespace 'com.injung.smartviewer'
+ compileSdk 35
+ defaultConfig {
+  applicationId 'com.injung.smartviewer'
+  minSdk 26
+  targetSdk 34
+  versionCode 3
+  versionName '0.3'
+  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+ }
+}
+dependencies {
+ androidTestImplementation 'androidx.test:runner:1.6.2'
+ androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
