@@ -8,8 +8,6 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
-import android.media.MediaPlayer;
-import android.media.MediaRecorder;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.RecognizerIntent;
@@ -91,12 +89,7 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
     boolean dimmed = false;
     final Handler handler = new Handler(Looper.getMainLooper());
     Runnable sleepTask;
-    MediaRecorder recorder;
-    File recFile;
-    long recStarted;
-    MediaPlayer player;
-    String pendingRecId;
-    static final int REQ_PICK = 1, REQ_DICTATE = 2, REQ_MIC = 3, REQ_NOTIFY = 4;
+    static final int REQ_PICK = 1, REQ_DICTATE = 2, REQ_NOTIFY = 4;
 
     LinearLayout root, header;
     FrameLayout body;
@@ -431,8 +424,6 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
         if (tts != null) tts.stop();
         body.setKeepScreenOn(false);
         ReadAloudService.stop(this);
-        stopRecording(false);
-        stopPlayer();
         setDim(false);
         setSleepTimer(0);
         if (task != null) task.cancel(true);
@@ -729,22 +720,12 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
 
         @JavascriptInterface public void dictate() { ui(MainActivity.this::startDictation); }
 
-        @JavascriptInterface public void recStart(String noteId) { ui(() -> startRecording(noteId)); }
 
-        @JavascriptInterface public void recStop() { ui(() -> stopRecording(true)); }
 
-        @JavascriptInterface public void audioPlay(String name) { ui(() -> playAudio(name)); }
 
-        @JavascriptInterface public void audioStop() { ui(MainActivity.this::stopPlayer); }
 
-        @JavascriptInterface public void audioDelete(String name) {
-            if (token != generation) return;
-            File f = audioFile(name);
-            if (f != null) //noinspection ResultOfMethodCallIgnored
-                f.delete();
-        }
 
-        @JavascriptInterface public void notesExport(String txt, String audio) { ui(() -> exportNotes(txt, audio)); }
+        @JavascriptInterface public void notesExport(String txt, String unused) { ui(() -> exportNotes(txt)); }
 
         @JavascriptInterface public void ttsSpeak(String id, String text, String rate) {
             ui(() -> speak(id, text, rate));
@@ -877,18 +858,7 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
 
     File notesFile(String hash) { return new File(getFilesDir(), "notes/" + hash + ".json"); }
 
-    File audioDir() {
-        File d = new File(getFilesDir(), "notes/audio");
-        //noinspection ResultOfMethodCallIgnored
-        d.mkdirs();
-        return d;
-    }
 
-    /** only plain names created by this app are accepted (no paths) */
-    File audioFile(String name) {
-        if (name == null || !name.matches("[A-Za-z0-9_-]{1,80}\\.m4a")) return null;
-        return new File(audioDir(), name);
-    }
 
     /** Merge comments from an exported txt into this phone's store. Returns a message for the user. */
     String importNotes(String tail) {
@@ -909,7 +879,7 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
                 JSONObject n = in.getJSONObject(i);
                 if (ids.contains(n.optString("id"))) continue;
                 n.put("imported", true);
-                n.remove("audio"); // voice memos travel as separate files
+                n.remove("audio");
                 cur.put(n);
                 added++;
             }
@@ -929,7 +899,7 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
         return n.isEmpty() ? "문서" : (n.length() > 60 ? n.substring(0, 60) : n);
     }
 
-    void exportNotes(String txt, String audioJson) {
+    void exportNotes(String txt) {
         try {
             File dir = new File(getCacheDir(), "exports");
             File[] old = dir.listFiles();
@@ -941,32 +911,11 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
             int dot = base.lastIndexOf('.');
             if (dot > 0) base = base.substring(0, dot);
             base = safeName(base);
-            ArrayList<Uri> uris = new ArrayList<>();
             File t = new File(dir, base + "_검토의견.txt");
             try (OutputStream o = new FileOutputStream(t)) { o.write(txt.getBytes(StandardCharsets.UTF_8)); }
-            uris.add(FileProvider.getUriForFile(this, getPackageName() + ".files", t));
-            JSONArray a = new JSONArray(audioJson == null || audioJson.isEmpty() ? "[]" : audioJson);
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject x = a.getJSONObject(i);
-                File src = audioFile(x.optString("file"));
-                if (src == null || !src.exists()) continue;
-                File dst = new File(dir, safeName(x.optString("as", src.getName())));
-                try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
-                    byte[] b = new byte[16384];
-                    int n;
-                    while ((n = in.read(b)) > 0) out.write(b, 0, n);
-                }
-                uris.add(FileProvider.getUriForFile(this, getPackageName() + ".files", dst));
-            }
-            Intent send;
-            if (uris.size() == 1) {
-                send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uris.get(0));
-            } else {
-                send = new Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
-            }
-            ClipData clip = ClipData.newRawUri("", uris.get(0));
-            for (int i = 1; i < uris.size(); i++) clip.addItem(new ClipData.Item(uris.get(i)));
-            send.setClipData(clip);
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files", t);
+            Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri);
+            send.setClipData(ClipData.newRawUri("", uri));
             send.putExtra(Intent.EXTRA_SUBJECT, docName + " 검토 의견");
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(send, "검토 의견 보내기"));
@@ -984,94 +933,7 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
         try {
             startActivityForResult(i, REQ_DICTATE);
         } catch (ActivityNotFoundException e) {
-            js("window.viewerNotes&&viewerNotes.voiceError(" + JSONObject.quote("이 휴대폰에는 받아쓰기 기능이 없어요. 녹음을 이용해 주세요.") + ")");
-        }
-    }
-
-    void startRecording(String noteId) {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            pendingRecId = noteId;
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
-            return;
-        }
-        stopRecording(false);
-        stopPlayer();
-        if (tts != null) tts.stop();
-        String name = (docKey.length() > 16 ? docKey.substring(0, 16) : "doc") + "_" + noteId.replaceAll("[^A-Za-z0-9_-]", "") + ".m4a";
-        File f = audioFile(name);
-        if (f == null) return;
-        try {
-            MediaRecorder r = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(this) : new MediaRecorder();
-            r.setAudioSource(MediaRecorder.AudioSource.MIC);
-            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            r.setAudioEncodingBitRate(64000);
-            r.setAudioSamplingRate(44100);
-            r.setOutputFile(f.getAbsolutePath());
-            r.prepare();
-            r.start();
-            recorder = r;
-            recFile = f;
-            recStarted = SystemClockMs();
-            js("window.viewerNotes&&viewerNotes.recStarted()");
-        } catch (Exception e) {
-            recorder = null;
-            js("window.viewerNotes&&viewerNotes.voiceError(" + JSONObject.quote("녹음을 시작하지 못했어요.") + ")");
-        }
-    }
-
-    static long SystemClockMs() { return android.os.SystemClock.elapsedRealtime(); }
-
-    void stopRecording(boolean report) {
-        if (recorder == null) return;
-        MediaRecorder r = recorder;
-        recorder = null;
-        long ms = SystemClockMs() - recStarted;
-        boolean ok = true;
-        try { r.stop(); } catch (Exception e) { ok = false; }
-        r.release();
-        if (!ok || ms < 500) {
-            if (recFile != null) //noinspection ResultOfMethodCallIgnored
-                recFile.delete();
-            if (report) js("window.viewerNotes&&viewerNotes.voiceError(" + JSONObject.quote("녹음이 너무 짧아요.") + ")");
-            return;
-        }
-        if (report && recFile != null)
-            js("window.viewerNotes&&viewerNotes.recDone(" + JSONObject.quote(recFile.getName()) + "," + ms + ")");
-    }
-
-    void playAudio(String name) {
-        stopPlayer();
-        File f = audioFile(name);
-        if (f == null || !f.exists()) return;
-        try {
-            if (tts != null) tts.stop();
-            MediaPlayer p = new MediaPlayer();
-            p.setDataSource(f.getAbsolutePath());
-            p.setOnCompletionListener(mp -> { stopPlayer(); js("window.viewerNotes&&viewerNotes.playDone()"); });
-            p.prepare();
-            p.start();
-            player = p;
-        } catch (Exception e) {
-            js("window.viewerNotes&&viewerNotes.voiceError(" + JSONObject.quote("음성 메모를 재생하지 못했어요.") + ")");
-        }
-    }
-
-    void stopPlayer() {
-        if (player == null) return;
-        try { player.stop(); } catch (Exception ignored) { }
-        player.release();
-        player = null;
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
-        super.onRequestPermissionsResult(req, perms, res);
-        if (req == REQ_MIC) {
-            String id = pendingRecId;
-            pendingRecId = null;
-            if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED && id != null) startRecording(id);
-            else js("window.viewerNotes&&viewerNotes.voiceError(" + JSONObject.quote("마이크 권한이 없어서 녹음할 수 없어요. 받아쓰기나 글자로 남겨 주세요.") + ")");
+            js("window.viewerNotes&&viewerNotes.voiceError(" + JSONObject.quote("이 휴대폰에는 받아쓰기 기능이 없어요. 글자로 적어 주세요.") + ")");
         }
     }
 

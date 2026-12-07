@@ -1,5 +1,5 @@
 /* Review comments for the Smart Document Viewer.
- * Draw a box on a page → write, dictate or record a comment → numbered marker on the page.
+ * Draw a box on a page → type or dictate a comment → numbered marker on the page.
  * Comments are stored per document (by content fingerprint) by the native app and can be
  * exported as one .txt that people can read, AI tools can understand (page + position +
  * quoted original text), and this app can import again (data block at the end).
@@ -10,7 +10,7 @@ const api = window.viewerApi; if (!api) return;
 const { S, stage, content, goTo, native, esc } = api;
 const $ = id => document.getElementById(id);
 const A = () => window.Android || {};
-const N = { list: [], draft: null, recording: false, recT: null, playing: null, mem: '[]' };
+const N = { list: [], draft: null, mem: '[]' };
 
 // ---------------------------------------------------------------- storage
 function load(){
@@ -163,72 +163,42 @@ function stamp(d){ const p = n => String(n).padStart(2, '0'); return d.getFullYe
 
 // ---------------------------------------------------------------- editor
 function openEditor(n, isNew){
-  N.draft = JSON.parse(JSON.stringify(n)); N.draft._new = isNew; N.draft._oldAudio = n.audio ? n.audio.file : null;
+  N.draft = JSON.parse(JSON.stringify(n)); N.draft._new = isNew;
   const idx = isNew ? N.list.length : ordered().findIndex(x => x.id === n.id);
   $('edTitle').textContent = (isNew ? '새 의견' : '의견 ' + (idx + 1)) + ' · ' + where(n);
   $('edQuote').textContent = n.quote ? '“' + n.quote + '”' : '(이 부분에는 글자가 없어요 — 그림·표 영역)';
   $('edText').value = n.text || '';
   $('edDelete').hidden = isNew;
   $('noteEd').hidden = false; $('tts').classList.add('under');
-  audioUi();
   if (isNew) setTimeout(() => $('edText').focus(), 50);
 }
 function edit(id){ const n = N.list.find(x => x.id === id); if (n) openEditor(n, false); }
 function closeEditor(){
-  if (N.recording) A().recStop && A().recStop();
-  stopPlay(); N.draft = null; $('noteEd').hidden = true; $('tts').classList.remove('under'); $('edText').blur();
-}
-function audioUi(){
-  const d = N.draft; if (!d) return;
-  $('edRec').textContent = N.recording ? '■ 녹음 끝내기' : (d.audio ? '다시 녹음' : '● 녹음');
-  $('edRec').classList.toggle('rec', N.recording);
-  $('edAudio').hidden = !d.audio || N.recording;
-  if (d.audio) $('edPlay').textContent = (N.playing ? '■ 멈춤' : '▶ 음성 메모') + ' · ' + Math.max(1, Math.round(d.audio.ms / 1000)) + '초';
+  N.draft = null; $('noteEd').hidden = true; $('tts').classList.remove('under'); $('edText').blur();
 }
 $('edSave').onclick = () => {
   const d = N.draft; if (!d) return;
   d.text = $('edText').value.trim();
-  if (!d.text && !d.audio){ api.toast('의견을 적거나 녹음해 주세요.'); return; }
-  if (N.recording){ api.toast('녹음을 먼저 끝내 주세요.'); return; }
-  if (d._oldAudio && (!d.audio || d.audio.file !== d._oldAudio) && A().audioDelete) A().audioDelete(d._oldAudio);
-  const clean = Object.assign({}, d); delete clean._new; delete clean._oldAudio;
+  if (!d.text){ api.toast('의견을 적어 주세요.'); return; }
+  const clean = Object.assign({}, d); delete clean._new; delete clean.audio;
   if (!d._new) clean.updated = stamp(new Date());
   const i = N.list.findIndex(x => x.id === d.id);
   if (i >= 0) N.list[i] = clean; else N.list.push(clean);
   save(); closeEditor(); render(); api.toast('의견을 저장했어요.');
 };
-$('edCancel').onclick = () => {
-  const d = N.draft;
-  if (d && d.audio && d.audio.file !== d._oldAudio && A().audioDelete) A().audioDelete(d.audio.file); // discard a new recording
-  closeEditor();
-};
+$('edCancel').onclick = () => closeEditor();
 $('edDelete').onclick = () => {
   const d = N.draft; if (!d) return;
   if ($('edDelete').dataset.armed !== '1'){ $('edDelete').dataset.armed = '1'; $('edDelete').textContent = '한 번 더 누르면 삭제'; setTimeout(() => { $('edDelete').dataset.armed = ''; $('edDelete').textContent = '삭제'; }, 3000); return; }
   $('edDelete').dataset.armed = ''; $('edDelete').textContent = '삭제';
-  if (d._oldAudio && A().audioDelete) A().audioDelete(d._oldAudio);
-  if (d.audio && d.audio.file !== d._oldAudio && A().audioDelete) A().audioDelete(d.audio.file);
   N.list = N.list.filter(x => x.id !== d.id); save(); closeEditor(); render(); renderList(); api.toast('의견을 지웠어요.');
 };
 $('edDictate').onclick = () => { if (A().dictate) A().dictate(); else api.toast('받아쓰기는 휴대폰 앱에서 쓸 수 있어요.'); };
-$('edRec').onclick = () => {
-  if (!A().recStart){ api.toast('녹음은 휴대폰 앱에서 쓸 수 있어요.'); return; }
-  if (N.recording) A().recStop(); else { stopPlay(); A().recStart(N.draft.id + '_' + Date.now().toString(36)); }
-};
-$('edPlay').onclick = () => { if (N.playing) stopPlay(); else if (N.draft && N.draft.audio){ A().audioPlay(N.draft.audio.file); N.playing = true; audioUi(); } };
-$('edDropAudio').onclick = () => { const d = N.draft; if (!d) return; stopPlay(); if (d.audio && d.audio.file !== d._oldAudio && A().audioDelete) A().audioDelete(d.audio.file); d.audio = null; audioUi(); };
-function stopPlay(){ if (N.playing && A().audioStop) A().audioStop(); N.playing = false; audioUi(); }
 
 // callbacks from the native app
 window.viewerNotes = {
   dictation(t){ const e = $('edText'); e.value = (e.value ? e.value.trimEnd() + ' ' : '') + t; },
-  recStarted(){ N.recording = true; const t0 = Date.now(); audioUi();
-    N.recT = setInterval(() => { $('edRec').textContent = '■ 녹음 끝내기 · ' + Math.round((Date.now() - t0) / 1000) + '초'; }, 500); },
-  recDone(file, ms){ clearInterval(N.recT); N.recording = false;
-    const d = N.draft; if (d){ if (d.audio && d.audio.file !== d._oldAudio && A().audioDelete) A().audioDelete(d.audio.file); d.audio = { file, ms: +ms }; }
-    audioUi(); },
-  playDone(){ N.playing = false; audioUi(); },
-  voiceError(msg){ clearInterval(N.recT); N.recording = false; N.playing = false; audioUi(); api.toast(msg); },
+  voiceError(msg){ api.toast(msg); },
 };
 
 // ---------------------------------------------------------------- list
@@ -238,9 +208,9 @@ function renderList(){
   $('nlExport').disabled = !o.length;
   if (!o.length){ box.innerHTML = '<p class="nlempty">아직 의견이 없어요.<br>아래 막대의 ✎ 버튼을 누르고 문서 위에 네모를 그려 보세요.</p>'; return; }
   box.innerHTML = o.map((n, i) => '<button class="nlitem" data-id="' + esc(n.id) + '"><span class="nlnum">' + (i + 1) + '</span><span class="nlbody">' +
-    '<span class="nlwhere">' + esc(where(n)) + (n.imported ? ' · 받은 의견' : '') + (n.audio ? ' · 음성' : '') + '</span>' +
+    '<span class="nlwhere">' + esc(where(n)) + (n.imported ? ' · 받은 의견' : '') + '</span>' +
     (n.quote ? '<span class="nlquote">“' + esc(n.quote) + '”</span>' : '') +
-    '<span class="nltext">' + esc(n.text || '(음성 메모)') + '</span></span></button>').join('');
+    '<span class="nltext">' + esc(n.text || '') + '</span></span></button>').join('');
   box.querySelectorAll('.nlitem').forEach(b => b.onclick = () => {
     const n = N.list.find(x => x.id === b.dataset.id); if (!n) return;
     $('noteList').hidden = true;
@@ -258,7 +228,7 @@ $('nlClose').onclick = () => { $('noteList').hidden = true; };
 // ---------------------------------------------------------------- export (people + AI tools + this app)
 function exportText(){
   const info = docInfo(), o = ordered(), pct = v => Math.round(v * 100);
-  const name = info.name || document.title, audio = [];
+  const name = info.name || document.title;
   const lines = [
     '[스마트 문서 뷰어 · 검토 의견]',
     '문서: ' + name,
@@ -274,23 +244,19 @@ function exportText(){
     lines.push('', '──────────',
       '의견 ' + (i + 1) + ' · ' + where(n) + ' · 위치: 가로 ' + pct(x) + '–' + pct(x + w) + '%, 세로 ' + pct(y) + '–' + pct(y + h) + '%',
       '원문: ' + (n.quote ? '“' + n.quote + '”' : '(글자 없는 영역: 그림·도형·표 등)'),
-      '의견: ' + (n.text || '(음성 메모만 있음)'));
-    if (n.audio){
-      const as = '의견' + (i + 1) + '_음성.m4a'; audio.push({ file: n.audio.file, as });
-      lines.push('음성 메모: ' + as + ' (' + Math.max(1, Math.round(n.audio.ms / 1000)) + '초, 함께 보낸 소리 파일)');
-    }
+      '의견: ' + (n.text || ''));
     lines.push('작성: ' + n.created + (n.updated ? ' (수정 ' + n.updated + ')' : '') + (n.imported ? ' · 다른 사람에게 받은 의견' : ''));
   });
   const data = { v: 1, doc: { name, hash: info.hash || '', kind: S.kind, pages: S.pages },
-    notes: o.map(n => { const c = Object.assign({}, n); if (c.audio) c.audio = { ms: c.audio.ms }; return c; }) };
+    notes: o.map(n => { const c = Object.assign({}, n); delete c.audio; return c; }) };
   lines.push('', '──────────', '',
     '아래는 스마트 문서 뷰어가 이 의견들을 같은 위치에 다시 표시할 때 쓰는 데이터입니다. 수정하지 마세요.',
     'SDV-NOTES-V1', JSON.stringify(data));
-  return { text: lines.join('\n'), audio };
+  return { text: lines.join('\n') };
 }
 $('nlExport').onclick = () => {
-  const { text, audio } = exportText();
-  if (A().notesExport) A().notesExport(text, JSON.stringify(audio));
+  const { text } = exportText();
+  if (A().notesExport) A().notesExport(text, '[]');
   else { window.__lastExport = text; api.toast('내보내기는 휴대폰 앱에서 공유 창으로 열려요.'); }
 };
 
