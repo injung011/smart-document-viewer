@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- No INTERNET permission on purpose: documents never leave the phone. -->
+    <!-- lets the app find the phone's text-to-speech engine (read-aloud) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
     <application
         android:label="스마트 문서 뷰어"
         android:icon="@mipmap/ic_launcher"

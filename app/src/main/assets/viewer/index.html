@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>문서</title>
+<script>
+  // apply theme before first paint
+  (function(){ var q = new URLSearchParams(location.search);
+    if (q.get('theme') === 'dark') document.documentElement.classList.add('dark');
+    if (q.get('docDark') === '1') document.documentElement.classList.add('docdark'); })();
+</script>
 <link rel="stylesheet" href="viewer.css">
 </head>
 <body>
@@ -11,17 +17,37 @@
 
 <div id="loading"><div class="spin"></div><p id="loadingText">문서 여는 중…</p></div>
 <div id="error" hidden><div class="errcard"><h2>문서를 열 수 없어요</h2><p id="errorText"></p></div></div>
+<div id="toast" hidden></div>
 
+<!-- read-aloud panel -->
+<div id="tts" hidden>
+  <div class="ttsrow">
+    <button id="ttsPrev" aria-label="이전 문장"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+    <button id="ttsPlay" class="big" aria-label="읽기"><svg id="icPlay" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg><svg id="icPause" viewBox="0 0 24 24" hidden><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+    <button id="ttsNext" aria-label="다음 문장"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+    <button id="ttsRate" aria-label="읽기 속도">1.0×</button>
+    <button id="ttsClose" aria-label="읽기 닫기"><svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z"/></svg></button>
+  </div>
+  <p id="ttsHint">문장을 길게 누르면 거기부터 읽어요</p>
+</div>
+
+<!-- bottom bar -->
 <div id="bar" hidden>
   <button id="prev" aria-label="이전 페이지">‹</button>
   <button id="pageBtn" aria-label="페이지 이동"><span id="pageNow">1</span> / <span id="pageCount">1</span></button>
   <button id="next" aria-label="다음 페이지">›</button>
-  <span class="sep"></span>
-  <button id="zoomOut" aria-label="축소">−</button>
-  <button id="zoomLabel" aria-label="화면 맞춤">100%</button>
-  <button id="zoomIn" aria-label="확대">+</button>
-  <span class="sep" id="showSep"></span>
-  <button id="present" aria-label="슬라이드쇼">▶</button>
+  <span class="sep" id="pageSep"></span>
+  <button id="speak" aria-label="소리 내어 읽기"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg></button>
+  <button id="present" aria-label="슬라이드쇼"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+  <button id="more" aria-label="메뉴"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+</div>
+
+<!-- menu sheet -->
+<div id="sheet" hidden>
+  <div class="row"><span>확대</span>
+    <div class="seg"><button id="zoomOut" aria-label="축소">−</button><button id="zoomLabel" aria-label="화면 맞춤">100%</button><button id="zoomIn" aria-label="확대">+</button></div></div>
+  <label class="row" for="docDark"><span>문서도 어둡게 보기<small>밤에 눈이 편하게 색을 뒤집어요</small></span>
+    <input type="checkbox" id="docDark" class="switch"></label>
 </div>
 
 <div id="picker" hidden><span id="pickLabel"></span><input id="pickRange" type="range" min="1" max="1" value="1" aria-label="페이지 선택"></div>
@@ -36,5 +62,6 @@
 
 <script src="lib/jszip.min.js"></script>
 <script src="viewer.js"></script>
+<script src="reader.js"></script>
 </body>
 </html>

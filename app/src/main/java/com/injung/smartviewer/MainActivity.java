@@ -4,6 +4,10 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import org.json.JSONObject;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.drawable.GradientDrawable;
@@ -57,7 +61,17 @@ public class MainActivity extends Activity {
     static final long MAX_BYTES = 200L * 1024 * 1024;
     static final String[] SUPPORTED = {"pdf", "pptx", "docx", "xlsx", "xlsm", "xls", "csv", "ods", "doc", "ppt", "txt"};
 
-    final int BG = 0xff101827, CARD = 0xff1e293b, WHITE = 0xfff8fafc, MUTED = 0xff94a3b8, ACCENT = 0xff2563eb;
+    // colours are swapped by applyTheme(); names are kept from v1 (WHITE = main text colour)
+    int BG, CARD, WHITE, MUTED;
+    final int ACCENT = 0xff2563eb;
+    static final String[] THEMES = {"system", "light", "dark"};
+    static final String[] THEME_LABELS = {"자동", "밝게", "어둡게"};
+
+    // read-aloud
+    TextToSpeech tts;
+    boolean ttsReady = false;
+    String[] ttsPending;          // {id, text, rate} waiting for the engine to start
+    String docKey = "";
 
     LinearLayout root, header;
     FrameLayout body;
@@ -76,13 +90,10 @@ public class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        Window w = getWindow();
-        w.setStatusBarColor(BG);
-        w.setNavigationBarColor(BG);
+        applyTheme();
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
         setContentView(root);
 
         header = new LinearLayout(this);
@@ -102,6 +113,7 @@ public class MainActivity extends Activity {
 
         body = new FrameLayout(this);
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        paintChrome();
 
         home();
         handleIntent(getIntent());
@@ -139,8 +151,70 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         cancel();
+        if (tts != null) { tts.shutdown(); tts = null; }
         worker.shutdownNow();
         super.onDestroy();
+    }
+
+    // ------------------------------------------------------------------ theme
+    SharedPreferences settings() { return getSharedPreferences("settings", 0); }
+
+    String themePref() { return settings().getString("theme", "system"); }
+
+    boolean isDark() {
+        String t = themePref();
+        if (t.equals("dark")) return true;
+        if (t.equals("light")) return false;
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    void applyTheme() {
+        boolean d = isDark();
+        BG = d ? 0xff0b1220 : 0xfff4f6fa;
+        CARD = d ? 0xff1e293b : 0xffffffff;
+        WHITE = d ? 0xfff8fafc : 0xff0f172a;
+        MUTED = d ? 0xff94a3b8 : 0xff64748b;
+        Window w = getWindow();
+        w.setStatusBarColor(BG);
+        w.setNavigationBarColor(BG);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                c.setSystemBarsAppearance(d ? 0 : light, light);
+            }
+        } else {
+            //noinspection deprecation
+            w.getDecorView().setSystemUiVisibility(d ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
+    }
+
+    void paintChrome() {
+        root.setBackgroundColor(BG);
+        title.setTextColor(WHITE);
+        status.setTextColor(MUTED);
+        homeButton.setTextColor(WHITE);
+        homeButton.setBackgroundTintList(ColorStateList.valueOf(CARD));
+    }
+
+    void setTheme(String t) {
+        settings().edit().putString("theme", t).apply();
+        applyTheme();
+        paintChrome();
+        if (!inDocument) home();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        boolean before = BG == 0xff0b1220;
+        applyTheme();
+        paintChrome();
+        boolean now = isDark();
+        if (before != now) {
+            if (!inDocument) home();
+            else if (web != null) web.evaluateJavascript("document.documentElement.classList.toggle('dark'," + now + ")", null);
+        }
     }
 
     // ------------------------------------------------------------------ small UI helpers
@@ -205,12 +279,36 @@ public class MainActivity extends Activity {
         openButton = button("파일 열기", v -> pick());
         openButton.setTextSize(17);
         openButton.setBackgroundTintList(ColorStateList.valueOf(ACCENT));
+        openButton.setTextColor(0xffffffff);
         list.addView(openButton, new LinearLayout.LayoutParams(-1, dp(60)));
 
         TextView kinds = label("PDF · PPTX · DOCX · XLSX · XLS · CSV · TXT\n예전 DOC · PPT는 글자만 표시", 13, MUTED);
         kinds.setGravity(Gravity.CENTER);
         kinds.setPadding(0, dp(10), 0, dp(18));
         list.addView(kinds);
+
+        // theme selector
+        LinearLayout themeRow = new LinearLayout(this);
+        themeRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tl = label("화면", 15, WHITE);
+        tl.setPadding(dp(2), 0, dp(12), 0);
+        themeRow.addView(tl);
+        String cur = themePref();
+        for (int i = 0; i < THEMES.length; i++) {
+            final String t = THEMES[i];
+            Button b = button(THEME_LABELS[i], v -> setTheme(t));
+            boolean on = t.equals(cur);
+            b.setBackgroundTintList(ColorStateList.valueOf(on ? ACCENT : CARD));
+            b.setTextColor(on ? 0xffffffff : WHITE);
+            b.setContentDescription("화면 " + THEME_LABELS[i] + (on ? " (선택됨)" : ""));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            lp.leftMargin = dp(2);
+            lp.rightMargin = dp(2);
+            themeRow.addView(b, lp);
+        }
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
+        tlp.bottomMargin = dp(18);
+        list.addView(themeRow, tlp);
 
         TextView rt = label("최근 문서", 15, WHITE);
         rt.setPadding(dp(2), 0, 0, dp(8));
@@ -294,6 +392,9 @@ public class MainActivity extends Activity {
 
     void cancel() {
         generation++;
+        ttsPending = null;
+        if (tts != null) tts.stop();
+        body.setKeepScreenOn(false);
         if (task != null) task.cancel(true);
         task = null;
         clearBody();
@@ -372,6 +473,7 @@ public class MainActivity extends Activity {
                     if (total == 0) throw new IOException("빈 파일이에요.");
                 }
                 if (type.isEmpty()) type = sniff(file);
+                final String key = name + "|" + file.length();
                 final File ready = file;
                 final String t = type;
                 file = null;
@@ -379,6 +481,7 @@ public class MainActivity extends Activity {
                     if (token != generation || isFinishing()) { ready.delete(); return; }
                     activeFile = ready;
                     activeExt = t;
+                    docKey = key;
                     title.setText(name);
                     remember(uri, name);
                     showViewer();
@@ -448,7 +551,7 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(false);
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setTextZoom(100);
-        web.setBackgroundColor(0xffe7eaf0);
+        web.setBackgroundColor(isDark() ? 0xff0b1220 : 0xffe7eaf0);
         web.addJavascriptInterface(new Bridge(generation), "Android");
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -482,6 +585,10 @@ public class MainActivity extends Activity {
         Uri url = new Uri.Builder().scheme("https").authority(HOST).path("/assets/viewer/index.html")
                 .appendQueryParameter("src", "/doc/current")
                 .appendQueryParameter("ext", activeExt == null ? "" : activeExt)
+                .appendQueryParameter("theme", isDark() ? "dark" : "light")
+                .appendQueryParameter("docDark", settings().getString("docDark", "0"))
+                .appendQueryParameter("rate", settings().getString("ttsRate", "1"))
+                .appendQueryParameter("pos", settings().getString("pos|" + docKey, ""))
                 .build();
         web.loadUrl(url.toString());
     }
@@ -508,6 +615,75 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void error(String msg) { ui(() -> status.setText("열기 실패: " + msg)); }
 
         @JavascriptInterface public void immersive(String on) { ui(() -> setFullScreen("true".equals(on))); }
+
+        @JavascriptInterface public void setPref(String k, String v) {
+            if (token != generation || v == null || v.length() > 64) return;
+            SharedPreferences.Editor e = settings().edit();
+            if (k.equals("pos")) e.putString("pos|" + docKey, v);
+            else if (k.equals("docDark") || k.equals("ttsRate")) e.putString(k, v);
+            else return;
+            e.apply();
+        }
+
+        @JavascriptInterface public void ttsSpeak(String id, String text, String rate) {
+            ui(() -> speak(id, text, rate));
+        }
+
+        @JavascriptInterface public void ttsStop() {
+            ui(() -> {
+                ttsPending = null;
+                if (tts != null) tts.stop();
+                body.setKeepScreenOn(false);
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------ read-aloud (phone's own TTS, offline)
+    void speak(String id, String text, String rate) {
+        body.setKeepScreenOn(true);
+        if (tts == null) {
+            ttsPending = new String[]{id, text, rate};
+            final int token = generation;
+            tts = new TextToSpeech(getApplicationContext(), st -> runOnUiThread(() -> onTtsInit(st, token)));
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override public void onStart(String uid) { }
+                @Override public void onDone(String uid) { ttsEvent("done", uid, ""); }
+                @Override public void onError(String uid) { ttsEvent("error", uid, "읽는 중에 문제가 생겼어요."); }
+                @Override public void onError(String uid, int code) { ttsEvent("error", uid, "읽는 중에 문제가 생겼어요. (" + code + ")"); }
+            });
+            return;
+        }
+        if (!ttsReady) { ttsPending = new String[]{id, text, rate}; return; }
+        float r = 1f;
+        try { r = Float.parseFloat(rate); } catch (NumberFormatException ignored) { }
+        tts.setSpeechRate(Math.max(.5f, Math.min(r, 2.5f)));
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id);
+    }
+
+    void onTtsInit(int st, int token) {
+        String[] p = ttsPending;
+        ttsPending = null;
+        if (st != TextToSpeech.SUCCESS) {
+            tts = null;
+            if (p != null) ttsEvent("error", p[0], "휴대폰에 음성 엔진이 없어요. 설정 › 일반 › 텍스트 음성 변환을 확인해 주세요.");
+            return;
+        }
+        int lang = tts.setLanguage(Locale.KOREAN);
+        if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) {
+            if (p != null) ttsEvent("error", p[0], "한국어 음성이 설치돼 있지 않아요. 설정 › 일반 › 텍스트 음성 변환에서 한국어 음성을 받아 주세요.");
+            ttsReady = true; // still usable for other languages
+            return;
+        }
+        ttsReady = true;
+        if (p != null && token == generation) speak(p[0], p[1], p[2]);
+    }
+
+    void ttsEvent(String ev, String id, String msg) {
+        runOnUiThread(() -> {
+            if (web == null) return;
+            if (ev.equals("error")) body.setKeepScreenOn(false);
+            web.evaluateJavascript("window.viewerTts&&window.viewerTts(" + JSONObject.quote(ev) + "," + JSONObject.quote(id) + "," + JSONObject.quote(msg) + ")", null);
+        });
     }
 
     void setFullScreen(boolean on) {

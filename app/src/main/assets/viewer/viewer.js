@@ -17,6 +17,7 @@ const native = {
   loaded(kind, pages){ this.call('loaded', kind, pages); },
   error(s){ this.call('error', s); },
   immersive(on){ this.call('immersive', on ? 'true' : 'false'); },
+  pref(k, v){ this.call('setPref', k, v); },
 };
 
 const S = { kind:null, pages:0, current:1, zoom:1, fit:1, min:.25, max:6,
@@ -41,6 +42,8 @@ function fail(err){
 }
 function notice(t){ const n = $('notice'); n.textContent = t; n.hidden = !t; content.style.paddingTop = t ? '44px' : ''; }
 const yieldUI = () => new Promise(r => setTimeout(r, 0));
+
+function relayout(){ window.dispatchEvent(new Event('viewer:relayout')); }
 
 // ---------- page tracking (scroll based: the page crossing 30% of the screen is "current") ----------
 let tops = [];
@@ -78,8 +81,8 @@ function updateBar(){
 function showBar(opts = {}){
   $('bar').hidden = false;
   const paged = S.pages > 1;
-  ['prev','next','pageBtn'].forEach(id => $(id).hidden = !paged);
-  $('present').hidden = $('showSep').hidden = !opts.slideshow;
+  ['prev','next','pageBtn','pageSep'].forEach(id => $(id).hidden = !paged);
+  $('present').hidden = !opts.slideshow;
   updateBar();
 }
 
@@ -93,6 +96,7 @@ async function setZoom(z, fx, fy){
   const old = S.zoom; S.zoom = z;
   await S.apply(z, old);
   measure();
+  relayout();
   stage.scrollLeft = cx * z - fx; stage.scrollTop = cy * z - fy;
   updateBar();
 }
@@ -142,7 +146,7 @@ async function openPdf(buf){
   setLoading('PDF 여는 중…');
   const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buf), cMapUrl: 'lib/pdfjs/cmaps/', cMapPacked: true,
     standardFontDataUrl: 'lib/pdfjs/standard_fonts/', isEvalSupported: false }).promise;
-  S.kind = 'pdf'; S.pages = pdf.numPages;
+  S.kind = 'pdf'; S.pages = pdf.numPages; S.pdf = pdf;
   const sizes = [];
   for (let i = 1; i <= pdf.numPages; i++){
     const p = await pdf.getPage(i); const v = p.getViewport({ scale: 1 }); sizes.push([v.width, v.height]);
@@ -293,6 +297,7 @@ async function openSheet(buf){
     if (r.e.c > c1) cut.push(MAX_COLS + '열');
     notice(cut.length ? '내용이 많아 처음 ' + cut.join(', ') + '까지만 보여드려요.' : '');
     stage.scrollTo(0, 0);
+    relayout();
   }
   S.fit = S.zoom = 1; S.max = 4; S.min = .3;
   S.apply = async z => { if (host) host.style.zoom = z; };
@@ -449,7 +454,13 @@ function showStep(d){ const n = showIdx + d; if (n < 1 || n > S.pages) return; s
   el.addEventListener('click', e => { if (e.target.id !== 'showClose' && !('ontouchstart' in window)) showStep(e.clientX > window.innerWidth / 2 ? 1 : -1); });
   $('showClose').addEventListener('click', e => { e.stopPropagation(); endShow(); });
 })();
-window.viewerBack = () => { if (!$('show').hidden){ endShow(); return true; } return false; }; // called by native back button
+// called by the native back button: close the innermost layer first
+window.viewerBack = () => {
+  if (!$('show').hidden){ endShow(); return true; }
+  if (!$('sheet').hidden || !$('picker').hidden){ $('sheet').hidden = true; $('picker').hidden = true; $('more').classList.remove('on'); return true; }
+  if (window.viewerReaderBack && window.viewerReaderBack()) return true;
+  return false;
+};
 
 // ---------- controls ----------
 $('prev').onclick = () => goTo(S.current - 1);
@@ -458,14 +469,20 @@ $('zoomIn').onclick = () => setZoom(S.zoom * 1.25);
 $('zoomOut').onclick = () => setZoom(S.zoom / 1.25);
 $('zoomLabel').onclick = fitZoom;
 $('present').onclick = startShow;
+$('more').onclick = () => { $('sheet').hidden = !$('sheet').hidden; $('picker').hidden = true; $('more').classList.toggle('on', !$('sheet').hidden); };
+$('docDark').checked = document.documentElement.classList.contains('docdark');
+$('docDark').onchange = e => { document.documentElement.classList.toggle('docdark', e.target.checked); native.pref('docDark', e.target.checked ? '1' : '0'); };
+function closeSheets(){ $('sheet').hidden = true; $('picker').hidden = true; $('more').classList.remove('on'); }
 $('pageBtn').onclick = () => {
   const pk = $('picker'), r = $('pickRange');
   if (!pk.hidden){ pk.hidden = true; return; }
+  $('sheet').hidden = true; $('more').classList.remove('on');
   r.max = S.pages; r.value = S.current; $('pickLabel').textContent = S.current + ' / ' + S.pages; pk.hidden = false;
 };
 $('pickRange').oninput = e => { $('pickLabel').textContent = e.target.value + ' / ' + S.pages; };
 $('pickRange').onchange = e => { goTo(+e.target.value); };
-stage.addEventListener('touchstart', () => { $('picker').hidden = true; }, { passive: true });
+stage.addEventListener('touchstart', closeSheets, { passive: true });
+stage.addEventListener('mousedown', closeSheets);
 document.addEventListener('keydown', e => {
   if (!$('show').hidden){
     if (['ArrowRight','PageDown',' '].includes(e.key)) showStep(1);
@@ -515,7 +532,9 @@ async function main(){
   else throw new Error('지원하지 않는 파일 형식이에요: ' + (ext || '알 수 없음'));
   done(); showBar(opts || {});
   native.loaded(S.kind, S.pages);
+  window.dispatchEvent(new Event('viewer:ready'));
 }
 main().catch(fail);
 window.__viewer = S; // for tests
+window.viewerApi = { S, stage, content, goTo, native, esc, toast: msg => { const t = $('toast'); t.textContent = msg; t.hidden = !msg; clearTimeout(t._h); if (msg) t._h = setTimeout(() => t.hidden = true, 3500); } };
 })();
