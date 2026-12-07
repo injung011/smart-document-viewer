@@ -30,7 +30,7 @@ public class ViewerTest {
    i.runOnMainSync(()->a.open(Uri.fromFile(f)));
    awaitStatus(i,a,"Office 미리보기");
    i.runOnMainSync(()->{assertNotNull(a.web);assertNotNull(a.activeFile);assertTrue(a.activeFile.length()>0);a.onBackPressed();assertFalse(a.inDocument);assertNull(a.web);});
-   try(PdfDocument doc=new PdfDocument();FileOutputStream out=new FileOutputStream(pdf)){PdfDocument.Page p=doc.startPage(new PdfDocument.PageInfo.Builder(300,400,1).create());p.getCanvas().drawText("PDF sample",20,30,new android.graphics.Paint());doc.finishPage(p);doc.writeTo(out);}
+   PdfDocument doc=new PdfDocument();try(FileOutputStream out=new FileOutputStream(pdf)){PdfDocument.Page p=doc.startPage(new PdfDocument.PageInfo.Builder(300,400,1).create());p.getCanvas().drawText("PDF sample",20,30,new android.graphics.Paint());doc.finishPage(p);doc.writeTo(out);}finally{doc.close();}
    i.runOnMainSync(()->a.open(Uri.fromFile(pdf)));
    awaitStatus(i,a,"1 / 1");
    i.runOnMainSync(()->{a.onBackPressed();assertFalse(a.inDocument);});
