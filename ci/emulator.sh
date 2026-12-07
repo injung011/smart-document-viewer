@@ -4,6 +4,7 @@
 set -u
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell pm grant com.injung.smartviewer android.permission.POST_NOTIFICATIONS || true
 adb shell am instrument -w -r com.injung.smartviewer.test/androidx.test.runner.AndroidJUnitRunner | tee instrument.txt
 mkdir -p shots
 adb pull /sdcard/Android/data/com.injung.smartviewer/files/shots/. shots/ || true

@@ -144,6 +144,8 @@ function mark(s){
 // ---------------------------------------------------------------- speaking
 function speak(s){
   const id = String(++R.seq); R.curId = id;
+  native.call('ttsState', 'playing', s.text);
+  $('listenText').textContent = s.text;
   if (nativeTts()) window.Android.ttsSpeak(id, s.text, String(R.rate));
   else if (window.speechSynthesis && window.SpeechSynthesisUtterance){
     const u = new SpeechSynthesisUtterance(s.text); u.lang = 'ko-KR'; u.rate = R.rate;
@@ -190,7 +192,9 @@ function finish(){
 function save(){ native.pref('pos', R.unit + ':' + R.idx); }
 
 function setPlaying(on){
+  if (R.playing && !on) native.call('ttsState', 'paused', R.cur ? R.cur.text : '');
   R.playing = on;
+  $('listenPlay').textContent = on ? '일시정지' : '이어 읽기';
   $('icPlay').toggleAttribute('hidden', on); $('icPause').toggleAttribute('hidden', !on); // SVG has no .hidden property
   $('ttsPlay').setAttribute('aria-label', on ? '일시정지' : '읽기');
   $('speak').classList.toggle('on', R.open);
@@ -218,6 +222,7 @@ async function openPanel(){
 }
 function closePanel(){
   R.open = false; setPlaying(false); hush(); clearMark(); $('tts').hidden = true; $('speak').classList.remove('on');
+  listen(false); setTimer(0, true); native.call('ttsState', 'closed', '');
 }
 
 // long-press on a sentence: read from there
@@ -291,6 +296,44 @@ $('ttsRate').onclick = () => {
   native.pref('ttsRate', String(R.rate));
   if (R.playing && R.cur) speak(R.cur);
 };
-window.viewerReaderBack = () => { if (R.open){ closePanel(); return true; } return false; };
+function togglePlay(){ $('ttsPlay').click(); }
+window.viewerReaderCmd = cmd => {
+  if (!R.open && cmd !== 'stop' && cmd !== 'sleep'){ openPanel(); return; }
+  if (cmd === 'play'){ if (!R.playing) togglePlay(); }
+  else if (cmd === 'pause'){ if (R.playing) togglePlay(); }
+  else if (cmd === 'toggle') togglePlay();
+  else if (cmd === 'next') step(1);
+  else if (cmd === 'prev') step(-1);
+  else if (cmd === 'stop') closePanel();
+  else if (cmd === 'sleep'){ if (R.playing) togglePlay(); R.timer = 0; $('ttsTimer').textContent = '끄기 예약'; api.toast('예약한 시간이 돼서 읽기를 멈췄어요.'); }
+};
+
+// ---- "listen with the screen dark" (OLED black + lowest brightness; the phone may also be locked)
+function listen(on){
+  $('listen').hidden = !on;
+  native.call('dim', on ? 'true' : 'false');
+}
+$('ttsListen').onclick = () => { listen(true); if (!R.playing) togglePlay(); };
+$('listenPlay').onclick = e => { e.stopPropagation(); togglePlay(); };
+$('listenNext').onclick = e => { e.stopPropagation(); step(1); };
+$('listenExit').onclick = e => { e.stopPropagation(); listen(false); };
+
+// ---- sleep timer (runs natively so it fires with the screen off)
+const TIMERS = [0, 15, 30, 60];
+R.timer = 0;
+function setTimer(m, quiet){
+  R.timer = m; native.call('sleepTimer', String(m));
+  $('ttsTimer').textContent = m ? m + '분 뒤 끄기' : '끄기 예약';
+  $('ttsTimer').classList.toggle('on', !!m);
+  if (!quiet) api.toast(m ? m + '분 뒤에 읽기를 멈춰요.' : '끄기 예약을 취소했어요.');
+}
+$('ttsTimer').onclick = () => setTimer(TIMERS[(TIMERS.indexOf(R.timer) + 1) % TIMERS.length]);
+
+// back button: leave listen mode first, then close the reader
+window.viewerReaderBack = () => {
+  if (!$('listen').hidden){ listen(false); return true; }
+  if (R.open){ closePanel(); return true; }
+  return false;
+};
 window.__reader = R; // for tests
 })();

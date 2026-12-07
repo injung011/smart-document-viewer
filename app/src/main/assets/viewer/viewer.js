@@ -458,6 +458,7 @@ function showStep(d){ const n = showIdx + d; if (n < 1 || n > S.pages) return; s
 window.viewerBack = () => {
   if (!$('show').hidden){ endShow(); return true; }
   if (!$('sheet').hidden || !$('picker').hidden){ $('sheet').hidden = true; $('picker').hidden = true; $('more').classList.remove('on'); return true; }
+  if (window.viewerNotesBack && window.viewerNotesBack()) return true;
   if (window.viewerReaderBack && window.viewerReaderBack()) return true;
   return false;
 };

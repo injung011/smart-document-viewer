@@ -3,7 +3,20 @@ package com.injung.smartviewer;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.Manifest;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.media.MediaPlayer;
+import android.media.MediaRecorder;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.RecognizerIntent;
+import android.view.WindowManager;
+import android.widget.Toast;
+import androidx.core.content.FileProvider;
+import org.json.JSONArray;
 import android.content.res.Configuration;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
@@ -45,6 +58,8 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.security.MessageDigest;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -56,7 +71,7 @@ import java.util.concurrent.Future;
  * offline rendering engine (assets/viewer) running in a WebView. The app has no INTERNET
  * permission and every non-local request from the WebView is refused.
  */
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements ReadAloudService.Commands {
     static final String HOST = "appassets.androidplatform.net";
     static final long MAX_BYTES = 200L * 1024 * 1024;
     static final String[] SUPPORTED = {"pdf", "pptx", "docx", "xlsx", "xlsm", "xls", "csv", "ods", "doc", "ppt", "txt"};
@@ -71,7 +86,17 @@ public class MainActivity extends Activity {
     TextToSpeech tts;
     boolean ttsReady = false;
     String[] ttsPending;          // {id, text, rate} waiting for the engine to start
-    String docKey = "";
+    String docKey = "";          // SHA-256 of the open file: same document even if renamed
+    String docName = "";
+    boolean dimmed = false;
+    final Handler handler = new Handler(Looper.getMainLooper());
+    Runnable sleepTask;
+    MediaRecorder recorder;
+    File recFile;
+    long recStarted;
+    MediaPlayer player;
+    String pendingRecId;
+    static final int REQ_PICK = 1, REQ_DICTATE = 2, REQ_MIC = 3, REQ_NOTIFY = 4;
 
     LinearLayout root, header;
     FrameLayout body;
@@ -115,6 +140,7 @@ public class MainActivity extends Activity {
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         paintChrome();
 
+        ReadAloudService.target = this;
         home();
         handleIntent(getIntent());
     }
@@ -152,6 +178,8 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         cancel();
         if (tts != null) { tts.shutdown(); tts = null; }
+        if (ReadAloudService.target == this) ReadAloudService.target = null;
+        ReadAloudService.stop(this);
         worker.shutdownNow();
         super.onDestroy();
     }
@@ -339,13 +367,20 @@ public class MainActivity extends Activity {
                 "application/vnd.ms-excel", "application/msword", "application/vnd.ms-powerpoint",
                 "application/vnd.oasis.opendocument.spreadsheet", "application/octet-stream"});
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(i, 1);
+        startActivityForResult(i, REQ_PICK);
     }
 
     @Override
     protected void onActivityResult(int req, int res, Intent d) {
         super.onActivityResult(req, res, d);
-        if (req == 1 && res == RESULT_OK && d != null && d.getData() != null) {
+        if (req == REQ_DICTATE) {
+            if (res == RESULT_OK && d != null) {
+                ArrayList<String> r = d.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (r != null && !r.isEmpty()) js("window.viewerNotes&&viewerNotes.dictation(" + JSONObject.quote(r.get(0)) + ")");
+            }
+            return;
+        }
+        if (req == REQ_PICK && res == RESULT_OK && d != null && d.getData() != null) {
             Uri u = d.getData();
             try {
                 getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -395,6 +430,11 @@ public class MainActivity extends Activity {
         ttsPending = null;
         if (tts != null) tts.stop();
         body.setKeepScreenOn(false);
+        ReadAloudService.stop(this);
+        stopRecording(false);
+        stopPlayer();
+        setDim(false);
+        setSleepTimer(0);
         if (task != null) task.cancel(true);
         task = null;
         clearBody();
@@ -458,6 +498,7 @@ public class MainActivity extends Activity {
                 String name = displayName(uri);
                 String type = detectType(uri, name);
                 file = File.createTempFile("doc-", ".bin", getCacheDir());
+                MessageDigest sha = MessageDigest.getInstance("SHA-256");
                 try (InputStream in = getContentResolver().openInputStream(uri);
                      OutputStream out = new FileOutputStream(file)) {
                     if (in == null) throw new IOException("파일을 읽을 수 없어요.");
@@ -469,11 +510,27 @@ public class MainActivity extends Activity {
                         total += n;
                         if (total > MAX_BYTES) throw new IOException("파일이 너무 커요 (200MB 초과).");
                         out.write(b, 0, n);
+                        sha.update(b, 0, n);
                     }
                     if (total == 0) throw new IOException("빈 파일이에요.");
                 }
                 if (type.isEmpty()) type = sniff(file);
-                final String key = name + "|" + file.length();
+                final String key = hex(sha.digest());
+                // a comments file exported by this app: import it instead of showing it
+                if (type.equals("txt") && file.length() < 8_000_000) {
+                    String txt = new String(readAll(file), StandardCharsets.UTF_8);
+                    int at = txt.indexOf(NOTES_MARK);
+                    if (at >= 0) {
+                        final String result = importNotes(txt.substring(at + NOTES_MARK.length()));
+                        runOnUiThread(() -> {
+                            if (token != generation || isFinishing()) return;
+                            home();
+                            Toast.makeText(this, result, Toast.LENGTH_LONG).show();
+                            status.setText(result);
+                        });
+                        return;
+                    }
+                }
                 final File ready = file;
                 final String t = type;
                 file = null;
@@ -482,6 +539,7 @@ public class MainActivity extends Activity {
                     activeFile = ready;
                     activeExt = t;
                     docKey = key;
+                    docName = name;
                     title.setText(name);
                     remember(uri, name);
                     showViewer();
@@ -625,6 +683,69 @@ public class MainActivity extends Activity {
             e.apply();
         }
 
+        // ---- reader state → notification / lock screen
+        @JavascriptInterface public void ttsState(String state, String text) {
+            ui(() -> readerState(state, text));
+        }
+
+        @JavascriptInterface public void sleepTimer(String minutes) {
+            ui(() -> {
+                int m = 0;
+                try { m = Integer.parseInt(minutes); } catch (NumberFormatException ignored) { }
+                setSleepTimer(m);
+            });
+        }
+
+        @JavascriptInterface public void dim(String on) { ui(() -> setDim("true".equals(on))); }
+
+        // ---- comments
+        @JavascriptInterface public String notesLoad() {
+            if (token != generation || docKey.isEmpty()) return "[]";
+            try {
+                File f = notesFile(docKey);
+                return f.exists() ? new String(readAll(f), StandardCharsets.UTF_8) : "[]";
+            } catch (IOException e) {
+                return "[]";
+            }
+        }
+
+        @JavascriptInterface public void notesSave(String json) {
+            if (token != generation || docKey.isEmpty() || json == null || json.length() > 5_000_000) return;
+            try {
+                File f = notesFile(docKey);
+                //noinspection ResultOfMethodCallIgnored
+                f.getParentFile().mkdirs();
+                try (OutputStream o = new FileOutputStream(f)) { o.write(json.getBytes(StandardCharsets.UTF_8)); }
+            } catch (IOException ignored) { }
+        }
+
+        @JavascriptInterface public String docInfo() {
+            try {
+                return new JSONObject().put("name", docName).put("hash", docKey).toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface public void dictate() { ui(MainActivity.this::startDictation); }
+
+        @JavascriptInterface public void recStart(String noteId) { ui(() -> startRecording(noteId)); }
+
+        @JavascriptInterface public void recStop() { ui(() -> stopRecording(true)); }
+
+        @JavascriptInterface public void audioPlay(String name) { ui(() -> playAudio(name)); }
+
+        @JavascriptInterface public void audioStop() { ui(MainActivity.this::stopPlayer); }
+
+        @JavascriptInterface public void audioDelete(String name) {
+            if (token != generation) return;
+            File f = audioFile(name);
+            if (f != null) //noinspection ResultOfMethodCallIgnored
+                f.delete();
+        }
+
+        @JavascriptInterface public void notesExport(String txt, String audio) { ui(() -> exportNotes(txt, audio)); }
+
         @JavascriptInterface public void ttsSpeak(String id, String text, String rate) {
             ui(() -> speak(id, text, rate));
         }
@@ -640,7 +761,7 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ read-aloud (phone's own TTS, offline)
     void speak(String id, String text, String rate) {
-        body.setKeepScreenOn(true);
+        body.setKeepScreenOn(!dimmed);
         if (tts == null) {
             ttsPending = new String[]{id, text, rate};
             final int token = generation;
@@ -684,6 +805,274 @@ public class MainActivity extends Activity {
             if (ev.equals("error")) body.setKeepScreenOn(false);
             web.evaluateJavascript("window.viewerTts&&window.viewerTts(" + JSONObject.quote(ev) + "," + JSONObject.quote(id) + "," + JSONObject.quote(msg) + ")", null);
         });
+    }
+
+    // ------------------------------------------------------------------ background listening
+    void js(String code) {
+        if (web != null) web.evaluateJavascript(code, null);
+    }
+
+    @Override
+    public void onReaderCommand(String cmd) {
+        runOnUiThread(() -> js("window.viewerReaderCmd&&viewerReaderCmd(" + JSONObject.quote(cmd) + ")"));
+    }
+
+    void readerState(String state, String text) {
+        if (state.equals("closed")) {
+            ReadAloudService.stop(this);
+            setDim(false);
+            setSleepTimer(0);
+            return;
+        }
+        boolean playing = state.equals("playing");
+        if (playing && Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !settings().getBoolean("askedNotify", false)) {
+            settings().edit().putBoolean("askedNotify", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+        }
+        String t = text == null ? "" : (text.length() > 120 ? text.substring(0, 120) + "…" : text);
+        ReadAloudService.update(this, docName, t, playing);
+    }
+
+    void setSleepTimer(int minutes) {
+        if (sleepTask != null) handler.removeCallbacks(sleepTask);
+        sleepTask = null;
+        if (minutes <= 0) return;
+        sleepTask = () -> {
+            sleepTask = null;
+            js("window.viewerReaderCmd&&viewerReaderCmd('sleep')");
+        };
+        handler.postDelayed(sleepTask, minutes * 60_000L);
+    }
+
+    void setDim(boolean on) {
+        if (dimmed == on) return;
+        dimmed = on;
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = on ? 0.01f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        getWindow().setAttributes(lp);
+        body.setKeepScreenOn(!on && tts != null && tts.isSpeaking());
+        header.setVisibility(on || immersive ? View.GONE : View.VISIBLE);
+        status.setVisibility(on || immersive ? View.GONE : View.VISIBLE);
+    }
+
+    // ------------------------------------------------------------------ comments: files
+    static final String NOTES_MARK = "SDV-NOTES-V1";
+
+    static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) sb.append(String.format(Locale.ROOT, "%02x", x));
+        return sb.toString();
+    }
+
+    static byte[] readAll(File f) throws IOException {
+        try (InputStream in = new FileInputStream(f); java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            byte[] b = new byte[16384];
+            int n;
+            while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    File notesFile(String hash) { return new File(getFilesDir(), "notes/" + hash + ".json"); }
+
+    File audioDir() {
+        File d = new File(getFilesDir(), "notes/audio");
+        //noinspection ResultOfMethodCallIgnored
+        d.mkdirs();
+        return d;
+    }
+
+    /** only plain names created by this app are accepted (no paths) */
+    File audioFile(String name) {
+        if (name == null || !name.matches("[A-Za-z0-9_-]{1,80}\\.m4a")) return null;
+        return new File(audioDir(), name);
+    }
+
+    /** Merge comments from an exported txt into this phone's store. Returns a message for the user. */
+    String importNotes(String tail) {
+        try {
+            int start = tail.indexOf('{'), end = tail.lastIndexOf('}');
+            if (start < 0 || end <= start) return "의견 파일을 읽지 못했어요.";
+            JSONObject o = new JSONObject(tail.substring(start, end + 1));
+            JSONObject doc = o.getJSONObject("doc");
+            String hash = doc.optString("hash", "");
+            if (!hash.matches("[0-9a-f]{64}")) return "의견 파일을 읽지 못했어요.";
+            JSONArray in = o.getJSONArray("notes");
+            File f = notesFile(hash);
+            JSONArray cur = f.exists() ? new JSONArray(new String(readAll(f), StandardCharsets.UTF_8)) : new JSONArray();
+            java.util.HashSet<String> ids = new java.util.HashSet<>();
+            for (int i = 0; i < cur.length(); i++) ids.add(cur.getJSONObject(i).optString("id"));
+            int added = 0;
+            for (int i = 0; i < in.length(); i++) {
+                JSONObject n = in.getJSONObject(i);
+                if (ids.contains(n.optString("id"))) continue;
+                n.put("imported", true);
+                n.remove("audio"); // voice memos travel as separate files
+                cur.put(n);
+                added++;
+            }
+            //noinspection ResultOfMethodCallIgnored
+            f.getParentFile().mkdirs();
+            try (OutputStream out = new FileOutputStream(f)) { out.write(cur.toString().getBytes(StandardCharsets.UTF_8)); }
+            String name = doc.optString("name", "문서");
+            return added == 0 ? "이미 가져온 의견이에요. '" + name + "'을(를) 열면 보여요."
+                    : "검토 의견 " + added + "개를 가져왔어요. '" + name + "'을(를) 열면 그 위치에 보여요.";
+        } catch (Exception e) {
+            return "의견 파일을 읽지 못했어요.";
+        }
+    }
+
+    static String safeName(String s) {
+        String n = s.replaceAll("[^\\p{L}\\p{N} ._-]", "_").trim();
+        return n.isEmpty() ? "문서" : (n.length() > 60 ? n.substring(0, 60) : n);
+    }
+
+    void exportNotes(String txt, String audioJson) {
+        try {
+            File dir = new File(getCacheDir(), "exports");
+            File[] old = dir.listFiles();
+            if (old != null) for (File x : old) //noinspection ResultOfMethodCallIgnored
+                x.delete();
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+            String base = docName;
+            int dot = base.lastIndexOf('.');
+            if (dot > 0) base = base.substring(0, dot);
+            base = safeName(base);
+            ArrayList<Uri> uris = new ArrayList<>();
+            File t = new File(dir, base + "_검토의견.txt");
+            try (OutputStream o = new FileOutputStream(t)) { o.write(txt.getBytes(StandardCharsets.UTF_8)); }
+            uris.add(FileProvider.getUriForFile(this, getPackageName() + ".files", t));
+            JSONArray a = new JSONArray(audioJson == null || audioJson.isEmpty() ? "[]" : audioJson);
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject x = a.getJSONObject(i);
+                File src = audioFile(x.optString("file"));
+                if (src == null || !src.exists()) continue;
+                File dst = new File(dir, safeName(x.optString("as", src.getName())));
+                try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
+                    byte[] b = new byte[16384];
+                    int n;
+                    while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                }
+                uris.add(FileProvider.getUriForFile(this, getPackageName() + ".files", dst));
+            }
+            Intent send;
+            if (uris.size() == 1) {
+                send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uris.get(0));
+            } else {
+                send = new Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            }
+            ClipData clip = ClipData.newRawUri("", uris.get(0));
+            for (int i = 1; i < uris.size(); i++) clip.addItem(new ClipData.Item(uris.get(i)));
+            send.setClipData(clip);
+            send.putExtra(Intent.EXTRA_SUBJECT, docName + " 검토 의견");
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send, "검토 의견 보내기"));
+        } catch (Exception e) {
+            js("window.viewerApi&&viewerApi.toast(" + JSONObject.quote("내보내기에 실패했어요: " + e.getMessage()) + ")");
+        }
+    }
+
+    // ------------------------------------------------------------------ comments: voice
+    void startDictation() {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "의견을 말씀하세요");
+        try {
+            startActivityForResult(i, REQ_DICTATE);
+        } catch (ActivityNotFoundException e) {
+            js("window.viewerNotes&&viewerNotes.voiceError(" + JSONObject.quote("이 휴대폰에는 받아쓰기 기능이 없어요. 녹음을 이용해 주세요.") + ")");
+        }
+    }
+
+    void startRecording(String noteId) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingRecId = noteId;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        stopRecording(false);
+        stopPlayer();
+        if (tts != null) tts.stop();
+        String name = (docKey.length() > 16 ? docKey.substring(0, 16) : "doc") + "_" + noteId.replaceAll("[^A-Za-z0-9_-]", "") + ".m4a";
+        File f = audioFile(name);
+        if (f == null) return;
+        try {
+            MediaRecorder r = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(this) : new MediaRecorder();
+            r.setAudioSource(MediaRecorder.AudioSource.MIC);
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            r.setAudioEncodingBitRate(64000);
+            r.setAudioSamplingRate(44100);
+            r.setOutputFile(f.getAbsolutePath());
+            r.prepare();
+            r.start();
+            recorder = r;
+            recFile = f;
+            recStarted = SystemClockMs();
+            js("window.viewerNotes&&viewerNotes.recStarted()");
+        } catch (Exception e) {
+            recorder = null;
+            js("window.viewerNotes&&viewerNotes.voiceError(" + JSONObject.quote("녹음을 시작하지 못했어요.") + ")");
+        }
+    }
+
+    static long SystemClockMs() { return android.os.SystemClock.elapsedRealtime(); }
+
+    void stopRecording(boolean report) {
+        if (recorder == null) return;
+        MediaRecorder r = recorder;
+        recorder = null;
+        long ms = SystemClockMs() - recStarted;
+        boolean ok = true;
+        try { r.stop(); } catch (Exception e) { ok = false; }
+        r.release();
+        if (!ok || ms < 500) {
+            if (recFile != null) //noinspection ResultOfMethodCallIgnored
+                recFile.delete();
+            if (report) js("window.viewerNotes&&viewerNotes.voiceError(" + JSONObject.quote("녹음이 너무 짧아요.") + ")");
+            return;
+        }
+        if (report && recFile != null)
+            js("window.viewerNotes&&viewerNotes.recDone(" + JSONObject.quote(recFile.getName()) + "," + ms + ")");
+    }
+
+    void playAudio(String name) {
+        stopPlayer();
+        File f = audioFile(name);
+        if (f == null || !f.exists()) return;
+        try {
+            if (tts != null) tts.stop();
+            MediaPlayer p = new MediaPlayer();
+            p.setDataSource(f.getAbsolutePath());
+            p.setOnCompletionListener(mp -> { stopPlayer(); js("window.viewerNotes&&viewerNotes.playDone()"); });
+            p.prepare();
+            p.start();
+            player = p;
+        } catch (Exception e) {
+            js("window.viewerNotes&&viewerNotes.voiceError(" + JSONObject.quote("음성 메모를 재생하지 못했어요.") + ")");
+        }
+    }
+
+    void stopPlayer() {
+        if (player == null) return;
+        try { player.stop(); } catch (Exception ignored) { }
+        player.release();
+        player = null;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req == REQ_MIC) {
+            String id = pendingRecId;
+            pendingRecId = null;
+            if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED && id != null) startRecording(id);
+            else js("window.viewerNotes&&viewerNotes.voiceError(" + JSONObject.quote("마이크 권한이 없어서 녹음할 수 없어요. 받아쓰기나 글자로 남겨 주세요.") + ")");
+        }
     }
 
     void setFullScreen(boolean on) {

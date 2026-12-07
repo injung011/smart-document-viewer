@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.view.MotionEvent;
+import android.accessibilityservice.AccessibilityService;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -90,6 +91,25 @@ public class ScreenshotTest {
         inst.sendPointerSync(MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0));
     }
 
+    void drag(float fx0, float fy0, float fx1, float fy1) {
+        int[] loc = new int[2];
+        int[] size = new int[2];
+        inst.runOnMainSync(() -> { a.body.getLocationOnScreen(loc); size[0] = a.body.getWidth(); size[1] = a.body.getHeight(); });
+        float x0 = loc[0] + size[0] * fx0, y0 = loc[1] + size[1] * fy0, x1 = loc[0] + size[0] * fx1, y1 = loc[1] + size[1] * fy1;
+        long t = SystemClock.uptimeMillis();
+        inst.sendPointerSync(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x0, y0, 0));
+        for (int i = 1; i <= 10; i++) {
+            inst.sendPointerSync(MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * i / 10f, y0 + (y1 - y0) * i / 10f, 0));
+            SystemClock.sleep(30);
+        }
+        inst.sendPointerSync(MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x1, y1, 0));
+    }
+
+    void waitStatus(String prefix) throws Exception {
+        long until = SystemClock.elapsedRealtime() + 30000;
+        while (SystemClock.elapsedRealtime() < until && !status().startsWith(prefix)) Thread.sleep(200);
+    }
+
     void close() {
         inst.runOnMainSync(() -> a.finish());
         SystemClock.sleep(500);
@@ -106,6 +126,62 @@ public class ScreenshotTest {
         js("document.getElementById('more').click();document.getElementById('speak').click()");
         SystemClock.sleep(1200);
         shot("04-read-aloud-pptx");
+        close();
+    }
+
+    @Test
+    public void commentsAndListening() throws Exception {
+        launch("light");
+        openAndWait("sample.pdf");
+        SystemClock.sleep(2500);
+        js("document.getElementById('noteBtn').click()");
+        SystemClock.sleep(400);
+        drag(0.12f, 0.10f, 0.80f, 0.20f);
+        SystemClock.sleep(2000);
+        js("document.getElementById('edText').value='제목 색을 더 진하게 해 주세요.'");
+        shot("09-comment-editor");
+        js("document.getElementById('edSave').click()");
+        SystemClock.sleep(800);
+        shot("10-comment-marker");
+        js("document.getElementById('more').click();document.getElementById('noteListBtn').click()");
+        SystemClock.sleep(600);
+        shot("11-comment-list");
+        js("document.getElementById('nlExport').click()");
+        SystemClock.sleep(3000);
+        shot("12-share-sheet");
+        inst.getUiAutomation().performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+        SystemClock.sleep(1000);
+
+        File[] out = new File(a.getCacheDir(), "exports").listFiles();
+        assertTrue("exported txt", out != null && out.length >= 1 && out[0].getName().endsWith(".txt"));
+        File txt = new File(a.getCacheDir(), "received.txt");
+        try (InputStream in = new java.io.FileInputStream(out[0]); OutputStream o = new FileOutputStream(txt)) {
+            byte[] b = new byte[8192];
+            int n;
+            while ((n = in.read(b)) > 0) o.write(b, 0, n);
+        }
+        // pretend this phone never had the comments, then open the received txt
+        String hash = a.docKey;
+        inst.runOnMainSync(() -> a.home());
+        assertTrue(new File(a.getFilesDir(), "notes/" + hash + ".json").delete());
+        inst.runOnMainSync(() -> a.open(Uri.fromFile(txt)));
+        waitStatus("검토 의견");
+        assertTrue(status(), status().startsWith("검토 의견 1개를 가져왔어요"));
+        shot("13-import-message");
+        openAndWait("sample.pdf");
+        SystemClock.sleep(2500);
+        shot("14-imported-marker");
+
+        js("document.getElementById('speak').click()");
+        SystemClock.sleep(2000);
+        inst.getUiAutomation().performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
+        SystemClock.sleep(2000);
+        shot("15-notification");
+        inst.getUiAutomation().performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+        SystemClock.sleep(1000);
+        js("document.getElementById('ttsListen').click()");
+        SystemClock.sleep(1000);
+        shot("16-listen-mode");
         close();
     }
 
