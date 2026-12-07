@@ -33,7 +33,7 @@ public class ViewerTest {
    PdfDocument doc=new PdfDocument();try(FileOutputStream out=new FileOutputStream(pdf)){PdfDocument.Page p=doc.startPage(new PdfDocument.PageInfo.Builder(300,400,1).create());p.getCanvas().drawText("PDF sample",20,30,new android.graphics.Paint());doc.finishPage(p);doc.writeTo(out);}finally{doc.close();}
    i.runOnMainSync(()->a.open(Uri.fromFile(pdf)));
    awaitStatus(i,a,"1 / 1");
-   i.runOnMainSync(()->{a.onBackPressed();assertFalse(a.inDocument);});
+   i.runOnMainSync(()->{assertNotNull(a.pdfView);float original=a.pdfView.scale;a.pdfView.zoomAt(2,a.pdfView.getWidth()/2f,a.pdfView.getHeight()/2f);assertTrue(a.pdfView.scale>original);a.pdfView.reset();assertEquals(original,a.pdfView.scale,.001f);a.onBackPressed();assertFalse(a.inDocument);assertEquals("파일 열기",a.openButton.getText().toString());});
   }finally{i.runOnMainSync(()->a.finish());f.delete();pdf.delete();}
  }
  void awaitStatus(Instrumentation i,MainActivity a,String expected)throws Exception{

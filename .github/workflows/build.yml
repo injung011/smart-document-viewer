@@ -39,6 +39,6 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: smart-document-viewer-v0.3
+          name: smart-document-viewer-v0.4
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
