@@ -1,17 +1,56 @@
 plugins { id 'com.android.application' version '8.7.3' }
+
+// Every CI run gets a higher versionCode, so a new APK installs over the old one.
+def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '0').toInteger()
+def appVersionCode = 100 + runNumber
+def appVersionName = "1.0.${runNumber}"
+
+// One fixed signing key => updates install without uninstalling.
+// A private key can be supplied via SIGNING_KEYSTORE / SIGNING_PASSWORD (GitHub secret);
+// otherwise the key committed in app/signing is used.
+def ksFile = System.getenv('SIGNING_KEYSTORE') ? file(System.getenv('SIGNING_KEYSTORE')) : file('signing/viewer.keystore')
+def ksPass = System.getenv('SIGNING_PASSWORD') ?: 'smartviewer'
+def ksAlias = System.getenv('SIGNING_ALIAS') ?: 'viewer'
+
 android {
- namespace 'com.injung.smartviewer'
- compileSdk 35
- defaultConfig {
-  applicationId 'com.injung.smartviewer'
-  minSdk 26
-  targetSdk 34
-  versionCode 4
-  versionName '0.4'
-  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
- }
+    namespace 'com.injung.smartviewer'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.injung.smartviewer'
+        minSdk 26
+        targetSdk 34
+        versionCode appVersionCode
+        versionName appVersionName
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+
+    signingConfigs {
+        app {
+            storeFile ksFile
+            storePassword ksPass
+            keyAlias ksAlias
+            keyPassword ksPass
+        }
+    }
+
+    buildTypes {
+        debug { signingConfig signingConfigs.app }
+        release {
+            signingConfig signingConfigs.app
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
 }
+
 dependencies {
- androidTestImplementation 'androidx.test:runner:1.6.2'
- androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    implementation 'androidx.webkit:webkit:1.12.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
 }

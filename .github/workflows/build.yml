@@ -1,11 +1,11 @@
 name: Build and test APK
-on: [push, workflow_dispatch]
+on: [push, pull_request, workflow_dispatch]
 permissions:
-  contents: read
+  contents: write   # needed to publish the APK on the "latest" release page
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -18,7 +18,20 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-      - run: gradle assembleDebug assembleDebugAndroidTest --no-daemon
+
+      # Optional: use a private key stored as repository secrets instead of the committed one.
+      - name: Private signing key (optional)
+        env:
+          KS_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.SIGNING_PASSWORD }}
+        if: env.KS_B64 != ''
+        run: |
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "SIGNING_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          echo "SIGNING_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+
+      - run: gradle assembleRelease assembleDebug assembleDebugAndroidTest --no-daemon
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -37,8 +50,23 @@ jobs:
           name: android-test-results
           path: app/build/outputs/androidTest-results/
           if-no-files-found: ignore
+
+      - name: Name the APK
+        run: cp app/build/outputs/apk/release/app-release.apk "smart-document-viewer-1.0.${{ github.run_number }}.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: smart-document-viewer-v0.4
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: smart-document-viewer-1.0.${{ github.run_number }}
+          path: smart-document-viewer-1.0.${{ github.run_number }}.apk
           if-no-files-found: error
+
+      # On the main branch, put the APK on the release page so it can be downloaded
+      # straight from the phone (no zip, no login): .../releases/latest
+      - name: Publish to "latest" release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="smart-document-viewer-1.0.${{ github.run_number }}.apk"
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest "$APK" --title "스마트 문서 뷰어 1.0.${{ github.run_number }}" \
+            --notes "휴대폰에서 이 페이지를 열고 APK를 눌러 설치하세요. 이전 버전 위에 그대로 업데이트됩니다." --latest

@@ -1,55 +1,536 @@
 package com.injung.smartviewer;
-import android.app.Activity;
-import android.os.*;
-import android.content.*;
-import android.net.Uri;
-import android.graphics.*;
-import android.graphics.pdf.PdfRenderer;
-import android.graphics.drawable.GradientDrawable;
-import android.provider.OpenableColumns;
-import android.view.*;
-import android.webkit.*;
-import android.widget.*;
-import java.io.*;
-import java.util.*;
-import java.util.concurrent.*;
 
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.res.ColorStateList;
+import android.database.Cursor;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.webkit.WebViewAssetLoader;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+/**
+ * Native shell: picks/receives files, copies them to private cache, and hands them to the
+ * offline rendering engine (assets/viewer) running in a WebView. The app has no INTERNET
+ * permission and every non-local request from the WebView is refused.
+ */
 public class MainActivity extends Activity {
- final int BG=0xff101827, CARD=0xff202c40, WHITE=0xfff8fafc, MUTED=0xffb6c4d8;
- LinearLayout root, controls; Button openButton; PdfZoomView pdfView; FrameLayout body; TextView title, status;
- final ExecutorService worker=Executors.newFixedThreadPool(2);
- Future<?> task; int generation=0, page=0, count=0; float zoom=1;
- boolean inDocument=false; File activeFile; WebView web;
- @Override public void onCreate(Bundle saved){super.onCreate(saved);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
- root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(16),dp(12),dp(16),dp(12));root.setBackgroundColor(BG);setContentView(root);
- LinearLayout nav=new LinearLayout(this);nav.setGravity(Gravity.CENTER_VERTICAL);
- Button home=button("홈",v->home());nav.addView(home);title=label("스마트 문서 뷰어",20,WHITE);title.setMaxLines(2);nav.addView(title,new LinearLayout.LayoutParams(0,-2,1));root.addView(nav);
- openButton=button("파일 열기",v->pick());openButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff2563eb));root.addView(openButton,new LinearLayout.LayoutParams(-1,dp(56)));
- controls=new LinearLayout(this);root.addView(controls);status=label("",13,MUTED);root.addView(status);
- body=new FrameLayout(this);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));home();
- if(Intent.ACTION_VIEW.equals(getIntent().getAction())&&getIntent().getData()!=null)open(getIntent().getData());
- }
- int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
- TextView label(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setPadding(dp(6),dp(6),dp(6),dp(6));return t;}
- Button button(String s,View.OnClickListener l){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextColor(WHITE);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(CARD));b.setOnClickListener(l);return b;}
- void pick(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(i,1);}
- @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==1&&c==RESULT_OK&&d!=null&&d.getData()!=null){Uri u=d.getData();try{getContentResolver().takePersistableUriPermission(u,d.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}open(u);}}
- void clearBody(){body.removeAllViews();if(pdfView!=null){pdfView.release();pdfView=null;}if(web!=null){web.stopLoading();web.destroy();web=null;}}
- void cancel(){generation++;if(task!=null)task.cancel(true);task=null;clearBody();if(activeFile!=null){activeFile.delete();activeFile=null;}controls.removeAllViews();}
- void home(){cancel();inDocument=false;title.setText("스마트 문서 뷰어");status.setText("내 휴대폰에서 안전하게 · 오프라인");ScrollView sc=new ScrollView(this);LinearLayout list=new LinearLayout(this);list.setOrientation(1);TextView info=label("PDF · PPTX · DOCX · XLSX · TXT",15,MUTED);info.setGravity(Gravity.CENTER);list.addView(info);list.addView(label("파일 종류를 선택할 필요 없이 위 파일 열기에서 모든 지원 문서를 열 수 있습니다.",14,MUTED));list.addView(label("최근 문서",17,WHITE));String recent=getPreferences(0).getString("recent",""),uri=getPreferences(0).getString("uri","");if(!recent.isEmpty()&&!uri.isEmpty()){Button b=button(recent,v->open(Uri.parse(uri)));list.addView(b);}else list.addView(label("아직 열린 문서가 없습니다.",14,MUTED));list.addView(label("구형 DOC · PPT · XLS는 미지원",12,MUTED));sc.addView(list);body.addView(sc);}
- @Override public void onBackPressed(){if(inDocument){home();}else super.onBackPressed();}
- void message(String s){clearBody();ScrollView sc=new ScrollView(this);TextView t=label(s,16,WHITE);t.setTextIsSelectable(true);sc.addView(t);body.addView(sc);}
- void loading(){clearBody();ProgressBar p=new ProgressBar(this);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.CENTER);body.addView(p,lp);status.setText("문서 읽는 중 · 홈 버튼으로 취소 가능");}
- String filename(Uri u){String name=u.getLastPathSegment();try(android.database.Cursor q=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(q!=null&&q.moveToFirst())name=q.getString(0);}catch(Exception ignored){}return name==null?"문서":name;}
- InputStream stream(Uri u)throws IOException{InputStream in=getContentResolver().openInputStream(u);if(in==null)throw new IOException("파일을 읽을 수 없습니다.");return in;}
- String type(Uri u,String name)throws IOException{String n=name.toLowerCase(Locale.ROOT);for(String ext:new String[]{".pdf",".pptx",".docx",".xlsx",".txt",".doc",".ppt",".xls"})if(n.endsWith(ext))return ext;String m=getContentResolver().getType(u);if(m!=null){if(m.equals("application/pdf"))return ".pdf";if(m.contains("presentationml"))return ".pptx";if(m.contains("wordprocessingml"))return ".docx";if(m.contains("spreadsheetml"))return ".xlsx";if(m.equals("text/plain"))return ".txt";}try(InputStream in=stream(u)){byte[] b=new byte[5];int k=in.read(b);if(k==5&&new String(b,java.nio.charset.StandardCharsets.US_ASCII).equals("%PDF-"))return ".pdf";}throw new IOException("지원하는 파일 형식이 아닙니다.");}
- void copy(InputStream in,OutputStream out,long limit)throws IOException{byte[] b=new byte[16384];long total=0;int n;while((n=in.read(b))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();total+=n;if(total>limit)throw new IOException("파일이 너무 큽니다.");out.write(b,0,n);}}
- void open(Uri uri){cancel();inDocument=true;title.setText("문서");loading();int token=generation;task=worker.submit(()->{File file=null;try{String name=filename(uri),ext=type(uri,name);String text=null;if(ext.equals(".pdf")){file=File.createTempFile("pdf-",".pdf",getCacheDir());try(InputStream in=stream(uri);OutputStream out=new FileOutputStream(file)){copy(in,out,128L*1024*1024);}int pages;try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)){try(PdfRenderer p=new PdfRenderer(fd)){pages=p.getPageCount();}}if(pages<1)throw new IOException("빈 PDF 파일입니다.");File ready=file;file=null;runOnUiThread(()->{if(token!=generation||isFinishing()){ready.delete();return;}activeFile=ready;remember(uri,name);count=pages;page=0;zoom=1;pdfControls();renderPage();});return;}if(ext.equals(".txt")){try(InputStream in=stream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){copy(in,out,4000000);text=out.toString("UTF-8");}}else if(ext.equals(".doc")||ext.equals(".ppt")||ext.equals(".xls"))throw new IOException("구형 Office 형식은 아직 지원하지 않습니다. DOCX, PPTX, XLSX 또는 PDF가 필요합니다.");else{String html;try(InputStream in=stream(uri)){html=OfficePreview.render(in,ext);}file=File.createTempFile("office-",".html",getCacheDir());try(Writer w=new OutputStreamWriter(new FileOutputStream(file),java.nio.charset.StandardCharsets.UTF_8)){w.write(html);}}
- final String result=text;final File ready=file;file=null;runOnUiThread(()->{if(token!=generation||isFinishing()){if(ready!=null)ready.delete();return;}remember(uri,name);if(ready==null){status.setText("텍스트");message(result);}else{activeFile=ready;status.setText("Office 미리보기 · 일부 서식은 다를 수 있습니다");showOffice(ready);}});}catch(Exception|OutOfMemoryError e){fail(token,e);}finally{if(file!=null)file.delete();}});}
- void remember(Uri u,String name){title.setText(name);getPreferences(0).edit().putString("recent",name).putString("uri",u.toString()).apply();}
- void fail(int token,Throwable e){runOnUiThread(()->{if(token!=generation||isFinishing())return;status.setText("열기 실패");message("문서를 열 수 없습니다.\n"+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage())+"\n\n홈 또는 파일 열기 버튼을 이용하세요.");});}
- void showOffice(File f){clearBody();web=new WebView(this);WebSettings s=web.getSettings();s.setJavaScriptEnabled(false);s.setAllowFileAccess(true);s.setAllowContentAccess(false);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);s.setBlockNetworkLoads(true);s.setSupportZoom(true);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){return true;}@Override public void onReceivedError(WebView v,WebResourceRequest req,WebResourceError err){if(req.isForMainFrame())status.setText("미리보기 오류: "+err.getDescription());}@Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(web==v){body.removeView(v);v.destroy();web=null;status.setText("미리보기 중단");message("문서 표시가 중단되었습니다. 홈으로 돌아갈 수 있습니다.");}return true;}});body.addView(web);web.loadUrl(Uri.fromFile(f).toString());}
- void pdfControls(){controls.removeAllViews();for(String s:new String[]{"이전","다음","−","＋","맞춤"}){Button b=button(s,v->{if(s.equals("이전")){if(page>0){page--;renderPage();}}else if(s.equals("다음")){if(page+1<count){page++;renderPage();}}else if(pdfView!=null){if(s.equals("맞춤"))pdfView.reset();else pdfView.zoomAt(s.equals("＋")?1.3f:1f/1.3f,pdfView.getWidth()/2f,pdfView.getHeight()/2f);}});controls.addView(b,new LinearLayout.LayoutParams(0,-2,1));}}
- void renderPage(){if(activeFile==null)return;if(task!=null)task.cancel(true);int token=++generation;File f=activeFile;int index=page;int width=Math.max(1200,Math.min(2400,getResources().getDisplayMetrics().widthPixels*2));loading();task=worker.submit(()->{try{Bitmap b;try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY);PdfRenderer p=new PdfRenderer(fd);PdfRenderer.Page pg=p.openPage(index)){double scale=Math.min((double)width/pg.getWidth(),4000.0/pg.getHeight());int w=Math.max(1,(int)(pg.getWidth()*scale)),h=Math.max(1,(int)(pg.getHeight()*scale));b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);b.eraseColor(Color.WHITE);pg.render(b,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);}runOnUiThread(()->{if(token!=generation||isFinishing()){b.recycle();return;}clearBody();status.setText((index+1)+" / "+count+" · 두 손가락 확대");pdfView=new PdfZoomView(this,b);body.addView(pdfView,new FrameLayout.LayoutParams(-1,-1));});}catch(Exception|OutOfMemoryError e){fail(token,e);}});}
- @Override protected void onDestroy(){cancel();worker.shutdownNow();super.onDestroy();}
+    static final String HOST = "appassets.androidplatform.net";
+    static final long MAX_BYTES = 200L * 1024 * 1024;
+    static final String[] SUPPORTED = {"pdf", "pptx", "docx", "xlsx", "xlsm", "xls", "csv", "ods", "doc", "ppt", "txt"};
+
+    final int BG = 0xff101827, CARD = 0xff1e293b, WHITE = 0xfff8fafc, MUTED = 0xff94a3b8, ACCENT = 0xff2563eb;
+
+    LinearLayout root, header;
+    FrameLayout body;
+    TextView title, status;
+    Button openButton, homeButton;
+    WebView web;
+    volatile File activeFile;
+    String activeExt;
+    boolean inDocument = false, immersive = false;
+
+    final ExecutorService worker = Executors.newSingleThreadExecutor();
+    Future<?> task;
+    int generation = 0;
+
+    // ------------------------------------------------------------------ lifecycle
+    @Override
+    public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        Window w = getWindow();
+        w.setStatusBarColor(BG);
+        w.setNavigationBarColor(BG);
+
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+        setContentView(root);
+
+        header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(8), dp(6), dp(8), dp(6));
+        homeButton = button("‹ 홈", v -> home());
+        header.addView(homeButton, new LinearLayout.LayoutParams(-2, dp(44)));
+        title = label("스마트 문서 뷰어", 18, WHITE);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        root.addView(header);
+
+        status = label("", 12, MUTED);
+        status.setPadding(dp(16), 0, dp(16), dp(4));
+        root.addView(status);
+
+        body = new FrameLayout(this);
+        root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        home();
+        handleIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+    }
+
+    void handleIntent(Intent i) {
+        if (i == null) return;
+        Uri u = null;
+        if (Intent.ACTION_VIEW.equals(i.getAction())) u = i.getData();
+        else if (Intent.ACTION_SEND.equals(i.getAction())) u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (u != null) open(u);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web != null && inDocument) {
+            // let the viewer close its slideshow first
+            web.evaluateJavascript("window.viewerBack&&window.viewerBack()", r -> {
+                if (!"true".equals(r)) home();
+            });
+        } else if (inDocument) {
+            home();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        cancel();
+        worker.shutdownNow();
+        super.onDestroy();
+    }
+
+    // ------------------------------------------------------------------ small UI helpers
+    int dp(int n) { return (int) (n * getResources().getDisplayMetrics().density + .5f); }
+
+    TextView label(String s, int size, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        t.setPadding(dp(8), dp(6), dp(8), dp(6));
+        return t;
+    }
+
+    Button button(String s, View.OnClickListener l) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextColor(WHITE);
+        b.setTextSize(15);
+        b.setBackgroundTintList(ColorStateList.valueOf(CARD));
+        b.setOnClickListener(l);
+        return b;
+    }
+
+    View card(String name, String sub, View.OnClickListener l) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(16), dp(12), dp(16), dp(12));
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(CARD);
+        g.setCornerRadius(dp(12));
+        c.setBackground(g);
+        TextView n = label(name, 16, WHITE);
+        n.setPadding(0, 0, 0, dp(2));
+        n.setSingleLine(true);
+        n.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        c.addView(n);
+        TextView s = label(sub, 12, MUTED);
+        s.setPadding(0, 0, 0, 0);
+        c.addView(s);
+        c.setOnClickListener(l);
+        c.setClickable(true);
+        return c;
+    }
+
+    // ------------------------------------------------------------------ home screen
+    void home() {
+        cancel();
+        inDocument = false;
+        setImmersive(false);
+        homeButton.setVisibility(View.GONE);
+        title.setText("스마트 문서 뷰어");
+        title.setTextSize(22);
+        status.setText("인터넷 없이 내 휴대폰 안에서만 열어요");
+
+        ScrollView sc = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(16), dp(8), dp(16), dp(24));
+
+        openButton = button("파일 열기", v -> pick());
+        openButton.setTextSize(17);
+        openButton.setBackgroundTintList(ColorStateList.valueOf(ACCENT));
+        list.addView(openButton, new LinearLayout.LayoutParams(-1, dp(60)));
+
+        TextView kinds = label("PDF · PPTX · DOCX · XLSX · XLS · CSV · TXT\n예전 DOC · PPT는 글자만 표시", 13, MUTED);
+        kinds.setGravity(Gravity.CENTER);
+        kinds.setPadding(0, dp(10), 0, dp(18));
+        list.addView(kinds);
+
+        TextView rt = label("최근 문서", 15, WHITE);
+        rt.setPadding(dp(2), 0, 0, dp(8));
+        list.addView(rt);
+        List<String[]> recent = recent();
+        if (recent.isEmpty()) {
+            list.addView(label("아직 연 문서가 없어요. 다른 앱에서 문서를 누르고 '스마트 문서 뷰어'를 골라도 돼요.", 14, MUTED));
+        } else {
+            for (String[] r : recent) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.bottomMargin = dp(8);
+                list.addView(card(r[0], ext(r[0]).toUpperCase(Locale.ROOT), v -> open(Uri.parse(r[1]))), lp);
+            }
+        }
+        sc.addView(list);
+        body.addView(sc);
+    }
+
+    void pick() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.setType("*/*");
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                "application/pdf", "text/plain", "text/csv", "text/comma-separated-values",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.ms-excel", "application/msword", "application/vnd.ms-powerpoint",
+                "application/vnd.oasis.opendocument.spreadsheet", "application/octet-stream"});
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(i, 1);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent d) {
+        super.onActivityResult(req, res, d);
+        if (req == 1 && res == RESULT_OK && d != null && d.getData() != null) {
+            Uri u = d.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) { }
+            open(u);
+        }
+    }
+
+    // ------------------------------------------------------------------ recent list (5 items)
+    List<String[]> recent() {
+        List<String[]> out = new ArrayList<>();
+        SharedPreferences p = getPreferences(0);
+        for (int i = 0; i < 5; i++) {
+            String n = p.getString("name" + i, null), u = p.getString("uri" + i, null);
+            if (n != null && u != null) out.add(new String[]{n, u});
+        }
+        return out;
+    }
+
+    void remember(Uri u, String name) {
+        // only content we can reopen later is worth listing
+        if (!"content".equals(u.getScheme())) return;
+        List<String[]> r = recent();
+        for (int i = r.size() - 1; i >= 0; i--) if (r.get(i)[1].equals(u.toString())) r.remove(i);
+        r.add(0, new String[]{name, u.toString()});
+        SharedPreferences.Editor e = getPreferences(0).edit();
+        for (int i = 0; i < 5; i++) {
+            if (i < r.size()) e.putString("name" + i, r.get(i)[0]).putString("uri" + i, r.get(i)[1]);
+            else e.remove("name" + i).remove("uri" + i);
+        }
+        e.apply();
+    }
+
+    // ------------------------------------------------------------------ opening
+    void clearBody() {
+        body.removeAllViews();
+        if (web != null) {
+            web.stopLoading();
+            web.removeJavascriptInterface("Android");
+            web.destroy();
+            web = null;
+        }
+    }
+
+    void cancel() {
+        generation++;
+        if (task != null) task.cancel(true);
+        task = null;
+        clearBody();
+        if (activeFile != null) {
+            //noinspection ResultOfMethodCallIgnored
+            activeFile.delete();
+            activeFile = null;
+        }
+    }
+
+    void loading(String msg) {
+        clearBody();
+        ProgressBar p = new ProgressBar(this);
+        body.addView(p, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
+        status.setText(msg);
+    }
+
+    static String ext(String name) {
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        int k = n.lastIndexOf('.');
+        return k < 0 ? "" : n.substring(k + 1);
+    }
+
+    String displayName(Uri u) {
+        String name = u.getLastPathSegment();
+        try (Cursor q = getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (q != null && q.moveToFirst() && q.getString(0) != null) name = q.getString(0);
+        } catch (Exception ignored) { }
+        return name == null ? "문서" : name;
+    }
+
+    String detectType(Uri u, String name) {
+        String e = ext(name);
+        for (String s : SUPPORTED) if (s.equals(e)) return e;
+        String m = getContentResolver().getType(u);
+        if (m == null) return "";
+        if (m.equals("application/pdf")) return "pdf";
+        if (m.contains("presentationml")) return "pptx";
+        if (m.contains("wordprocessingml")) return "docx";
+        if (m.contains("spreadsheetml")) return "xlsx";
+        if (m.equals("application/vnd.ms-powerpoint")) return "ppt";
+        if (m.equals("application/msword")) return "doc";
+        if (m.equals("application/vnd.ms-excel")) return "xls";
+        if (m.contains("opendocument.spreadsheet")) return "ods";
+        if (m.contains("csv")) return "csv";
+        if (m.startsWith("text/")) return "txt";
+        return ""; // let the engine sniff the bytes (PDF / ZIP / OLE)
+    }
+
+    void open(Uri uri) {
+        cancel();
+        inDocument = true;
+        homeButton.setVisibility(View.VISIBLE);
+        title.setTextSize(16);
+        title.setText("문서");
+        loading("파일 가져오는 중… (홈을 누르면 취소)");
+        final int token = generation;
+        task = worker.submit(() -> {
+            File file = null;
+            try {
+                String name = displayName(uri);
+                String type = detectType(uri, name);
+                file = File.createTempFile("doc-", ".bin", getCacheDir());
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     OutputStream out = new FileOutputStream(file)) {
+                    if (in == null) throw new IOException("파일을 읽을 수 없어요.");
+                    byte[] b = new byte[64 * 1024];
+                    long total = 0;
+                    int n;
+                    while ((n = in.read(b)) != -1) {
+                        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                        total += n;
+                        if (total > MAX_BYTES) throw new IOException("파일이 너무 커요 (200MB 초과).");
+                        out.write(b, 0, n);
+                    }
+                    if (total == 0) throw new IOException("빈 파일이에요.");
+                }
+                if (type.isEmpty()) type = sniff(file);
+                final File ready = file;
+                final String t = type;
+                file = null;
+                runOnUiThread(() -> {
+                    if (token != generation || isFinishing()) { ready.delete(); return; }
+                    activeFile = ready;
+                    activeExt = t;
+                    title.setText(name);
+                    remember(uri, name);
+                    showViewer();
+                });
+            } catch (Exception | OutOfMemoryError e) {
+                fail(token, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            } finally {
+                if (file != null) //noinspection ResultOfMethodCallIgnored
+                    file.delete();
+            }
+        });
+    }
+
+    static String sniff(File f) throws IOException {
+        byte[] h = new byte[8];
+        try (InputStream in = new FileInputStream(f)) {
+            if (in.read(h) < 4) throw new IOException("지원하지 않는 파일이에요.");
+        }
+        if (h[0] == '%' && h[1] == 'P' && h[2] == 'D' && h[3] == 'F') return "pdf";
+        if (h[0] == 'P' && h[1] == 'K') {
+            try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(f)) {
+                if (z.getEntry("ppt/presentation.xml") != null) return "pptx";
+                if (z.getEntry("word/document.xml") != null) return "docx";
+                if (z.getEntry("xl/workbook.xml") != null) return "xlsx";
+            }
+        }
+        throw new IOException("파일 이름으로 종류를 알 수 없어요. 이름 끝에 .pdf, .pptx 같은 확장자가 있어야 해요.");
+    }
+
+    void fail(int token, String msg) {
+        runOnUiThread(() -> {
+            if (token != generation || isFinishing()) return;
+            clearBody();
+            status.setText("열기 실패");
+            ScrollView sc = new ScrollView(this);
+            TextView t = label("문서를 열 수 없어요.\n\n" + msg + "\n\n위의 ‹ 홈 버튼으로 돌아갈 수 있어요.", 16, WHITE);
+            t.setPadding(dp(20), dp(20), dp(20), dp(20));
+            sc.addView(t);
+            body.addView(sc);
+        });
+    }
+
+    // ------------------------------------------------------------------ viewer WebView
+    void showViewer() {
+        clearBody();
+        status.setText("문서 그리는 중…");
+        final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                .setDomain(HOST)
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .addPathHandler("/doc/", path -> {
+                    try {
+                        if (activeFile == null || !path.startsWith("current")) return null;
+                        return new WebResourceResponse("application/octet-stream", null, new FileInputStream(activeFile));
+                    } catch (IOException e) {
+                        return null;
+                    }
+                })
+                .build();
+
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setSupportZoom(false);           // zoom is handled by the engine so it stays sharp
+        s.setBuiltInZoomControls(false);
+        s.setMediaPlaybackRequiresUserGesture(true);
+        s.setTextZoom(100);
+        web.setBackgroundColor(0xffe7eaf0);
+        web.addJavascriptInterface(new Bridge(generation), "Android");
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                WebResourceResponse res = loader.shouldInterceptRequest(r.getUrl());
+                if (res != null) return res;
+                // nothing leaves the phone
+                return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked", null, new ByteArrayInputStream(new byte[0]));
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                return true; // never navigate away (links inside documents are ignored)
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                if (web == v) {
+                    body.removeView(v);
+                    web = null;
+                    v.destroy();
+                    setImmersive(false);
+                    fail(generation, "문서가 너무 크거나 복잡해서 표시가 중단됐어요.");
+                } else {
+                    v.destroy();
+                }
+                return true;
+            }
+        });
+        body.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        Uri url = new Uri.Builder().scheme("https").authority(HOST).path("/assets/viewer/index.html")
+                .appendQueryParameter("src", "/doc/current")
+                .appendQueryParameter("ext", activeExt == null ? "" : activeExt)
+                .build();
+        web.loadUrl(url.toString());
+    }
+
+    /** Called from viewer.js. Every call is checked against the document it was created for. */
+    final class Bridge {
+        final int token;
+        Bridge(int token) { this.token = token; }
+
+        void ui(Runnable r) { runOnUiThread(() -> { if (token == generation && !isFinishing()) r.run(); }); }
+
+        @JavascriptInterface public void status(String s) { ui(() -> status.setText(s)); }
+
+        @JavascriptInterface public void loaded(String kind, String pages) {
+            ui(() -> {
+                String k = kind.toUpperCase(Locale.ROOT);
+                if (k.equals("SHEET")) k = activeExt == null ? "표" : activeExt.toUpperCase(Locale.ROOT);
+                int n = 0;
+                try { n = Integer.parseInt(pages); } catch (NumberFormatException ignored) { }
+                status.setText(k + (n > 1 ? " · " + n + (k.equals("PPTX") || k.equals("PPT") ? "장" : "쪽") : "") + " · 두 손가락으로 확대");
+            });
+        }
+
+        @JavascriptInterface public void error(String msg) { ui(() -> status.setText("열기 실패: " + msg)); }
+
+        @JavascriptInterface public void immersive(String on) { ui(() -> setImmersive("true".equals(on))); }
+    }
+
+    void setImmersive(boolean on) {
+        if (immersive == on) return;
+        immersive = on;
+        header.setVisibility(on ? View.GONE : View.VISIBLE);
+        status.setVisibility(on ? View.GONE : View.VISIBLE);
+        setRequestedOrientation(on ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                if (on) {
+                    c.hide(WindowInsets.Type.systemBars());
+                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                } else {
+                    c.show(WindowInsets.Type.systemBars());
+                }
+            }
+        } else {
+            //noinspection deprecation
+            getWindow().getDecorView().setSystemUiVisibility(on
+                    ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    : 0);
+        }
+    }
 }
