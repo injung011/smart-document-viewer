@@ -191,7 +191,7 @@ public class MainActivity extends Activity {
     void home() {
         cancel();
         inDocument = false;
-        setImmersive(false);
+        setFullScreen(false);
         homeButton.setVisibility(View.GONE);
         title.setText("스마트 문서 뷰어");
         title.setTextSize(22);
@@ -470,7 +470,7 @@ public class MainActivity extends Activity {
                     body.removeView(v);
                     web = null;
                     v.destroy();
-                    setImmersive(false);
+                    setFullScreen(false);
                     fail(generation, "문서가 너무 크거나 복잡해서 표시가 중단됐어요.");
                 } else {
                     v.destroy();
@@ -507,10 +507,10 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public void error(String msg) { ui(() -> status.setText("열기 실패: " + msg)); }
 
-        @JavascriptInterface public void immersive(String on) { ui(() -> setImmersive("true".equals(on))); }
+        @JavascriptInterface public void immersive(String on) { ui(() -> setFullScreen("true".equals(on))); }
     }
 
-    void setImmersive(boolean on) {
+    void setFullScreen(boolean on) {
         if (immersive == on) return;
         immersive = on;
         header.setVisibility(on ? View.GONE : View.VISIBLE);
