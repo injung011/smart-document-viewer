@@ -50,9 +50,9 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--stage);color:var
 /* chrome */
 #bar{position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:30;
   display:flex;align-items:center;gap:2px;padding:4px;border-radius:16px;background:var(--bar);color:var(--barInk);
-  box-shadow:0 6px 24px rgba(0,0,0,.28);max-width:calc(100vw - 16px)}
+  box-shadow:0 6px 24px rgba(0,0,0,.28);max-width:calc(100vw - 12px);white-space:nowrap}
 button{font:inherit;color:inherit}
-#bar button{border:0;background:transparent;font-size:20px;min-width:46px;height:46px;border-radius:12px;padding:0 6px;
+#bar button{border:0;background:transparent;font-size:20px;min-width:40px;height:46px;flex:none;border-radius:12px;padding:0 6px;
   display:inline-flex;align-items:center;justify-content:center}
 #bar button:active,#bar button.on{background:rgba(255,255,255,.16)}
 #bar button:disabled{opacity:.35}

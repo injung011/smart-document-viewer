@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.accessibilityservice.AccessibilityService;
 
@@ -86,9 +87,9 @@ public class ScreenshotTest {
         inst.runOnMainSync(() -> { a.body.getLocationOnScreen(loc); size[0] = a.body.getWidth(); size[1] = a.body.getHeight(); });
         float x = loc[0] + size[0] * fx, y = loc[1] + size[1] * fy;
         long t = SystemClock.uptimeMillis();
-        inst.sendPointerSync(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0));
+        touch(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0));
         SystemClock.sleep(800);
-        inst.sendPointerSync(MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0));
+        touch(MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0));
     }
 
     void drag(float fx0, float fy0, float fx1, float fy1) {
@@ -97,17 +98,24 @@ public class ScreenshotTest {
         inst.runOnMainSync(() -> { a.body.getLocationOnScreen(loc); size[0] = a.body.getWidth(); size[1] = a.body.getHeight(); });
         float x0 = loc[0] + size[0] * fx0, y0 = loc[1] + size[1] * fy0, x1 = loc[0] + size[0] * fx1, y1 = loc[1] + size[1] * fy1;
         long t = SystemClock.uptimeMillis();
-        inst.sendPointerSync(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x0, y0, 0));
+        touch(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x0, y0, 0));
         for (int i = 1; i <= 10; i++) {
-            inst.sendPointerSync(MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * i / 10f, y0 + (y1 - y0) * i / 10f, 0));
+            touch(MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * i / 10f, y0 + (y1 - y0) * i / 10f, 0));
             SystemClock.sleep(30);
         }
-        inst.sendPointerSync(MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x1, y1, 0));
+        touch(MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x1, y1, 0));
     }
 
     void waitStatus(String prefix) throws Exception {
         long until = SystemClock.elapsedRealtime() + 30000;
         while (SystemClock.elapsedRealtime() < until && !status().startsWith(prefix)) Thread.sleep(200);
+    }
+
+    /** send as a real finger on the touchscreen */
+    void touch(MotionEvent e) {
+        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        inst.sendPointerSync(e);
+        e.recycle();
     }
 
     void close() {

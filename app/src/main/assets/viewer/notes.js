@@ -124,18 +124,26 @@ function drawMode(on){
     for (let i = 0; i < els.length; i++){ const r = els[i].getBoundingClientRect(); if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return [i, els[i], r]; }
     return null;
   };
-  L.addEventListener('pointerdown', e => {
-    const a = anchorAt(e.clientX, e.clientY);
+  const down = (x, y) => {
+    const a = anchorAt(x, y);
     if (!a){ api.toast('문서 위에서 그려 주세요.'); return; }
-    st = { x: e.clientX, y: e.clientY, a }; L.setPointerCapture(e.pointerId);
-    Object.assign(box.style, { left: e.clientX + 'px', top: e.clientY + 'px', width: '0px', height: '0px' }); box.hidden = false;
-  });
-  L.addEventListener('pointermove', e => {
+    st = { x, y, a };
+    Object.assign(box.style, { left: x + 'px', top: y + 'px', width: '0px', height: '0px' }); box.hidden = false;
+  };
+  const move = (cx, cy) => {
     if (!st) return; const r = st.a[2];
-    const x = Math.max(r.left, Math.min(r.right, e.clientX)), y = Math.max(r.top, Math.min(r.bottom, e.clientY));
+    const x = Math.max(r.left, Math.min(r.right, cx)), y = Math.max(r.top, Math.min(r.bottom, cy));
     Object.assign(box.style, { left: Math.min(x, st.x) + 'px', top: Math.min(y, st.y) + 'px', width: Math.abs(x - st.x) + 'px', height: Math.abs(y - st.y) + 'px' });
-  });
-  const up = async e => {
+  };
+  // fingers: touch events (most reliable in Android WebView); mouse: pointer events
+  L.addEventListener('touchstart', e => { e.preventDefault(); const t = e.touches[0]; down(t.clientX, t.clientY); }, { passive: false });
+  L.addEventListener('touchmove', e => { e.preventDefault(); const t = e.touches[0]; move(t.clientX, t.clientY); }, { passive: false });
+  L.addEventListener('touchend', e => { e.preventDefault(); up(); }, { passive: false });
+  L.addEventListener('touchcancel', () => { st = null; box.hidden = true; });
+  L.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') return; L.setPointerCapture(e.pointerId); down(e.clientX, e.clientY); });
+  L.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') move(e.clientX, e.clientY); });
+  L.addEventListener('pointerup', e => { if (e.pointerType === 'mouse') up(); });
+  async function up(){
     if (!st) return; const s = st; st = null;
     const r = s.a[2];
     let l = parseFloat(box.style.left), t = parseFloat(box.style.top), w = parseFloat(box.style.width), h = parseFloat(box.style.height);
@@ -149,8 +157,7 @@ function drawMode(on){
     const now = new Date();
     openEditor({ id: 'n' + now.getTime().toString(36) + Math.random().toString(36).slice(2, 5), page: S.kind === 'sheet' ? 1 : s.a[0] + 1,
       sheet: S.kind === 'sheet' ? curSheet() : '', rect, quote, text: '', audio: null, created: stamp(now) }, true);
-  };
-  L.addEventListener('pointerup', up); L.addEventListener('pointercancel', () => { st = null; box.hidden = true; });
+  }
 })();
 function stamp(d){ const p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); }
 
