@@ -14,4 +14,5 @@ for f in shots/*.jpg; do
   base64 -w0 "$f"; echo
   echo "SHOT-END"
 done
+adb logcat -d -s ScreenshotTest:I | tail -5 || true
 grep -q "^OK (" instrument.txt || { echo "Instrumentation tests failed"; exit 1; }

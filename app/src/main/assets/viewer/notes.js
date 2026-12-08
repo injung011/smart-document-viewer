@@ -34,7 +34,7 @@ function anchors(){
 }
 const curSheet = () => { const b = document.querySelector('#sheetTabs button.on'); return b ? b.textContent : ''; };
 function unitName(){
-  return { pdf: '쪽', docx: '쪽', pptx: '슬라이드', ppt: '슬라이드', sheet: '시트', doc: '쪽' }[S.kind] || '부분';
+  return { pdf: '쪽', hwp: '쪽', docx: '쪽', pptx: '슬라이드', ppt: '슬라이드', sheet: '시트', doc: '쪽' }[S.kind] || '부분';
 }
 function where(n){
   if (S.kind === 'sheet') return (n.sheet ? '시트 「' + n.sheet + '」' : '시트');
@@ -49,19 +49,19 @@ function ordered(){
 // ---------------------------------------------------------------- text inside a region (quote)
 async function quoteOf(anchorIdx, el, box){ // box: client rect {l,t,r,b}
   let out = '';
-  if (S.kind === 'pdf'){
-    const page = await S.pdf.getPage(anchorIdx + 1), vp = page.getViewport({ scale: 1 }), tc = await page.getTextContent();
+  if (S.textItems){ // PDF / HWP: positioned text
     const r = el.getBoundingClientRect(), fx = v => (v - r.left) / r.width, fy = v => (v - r.top) / r.height;
     const L = fx(box.l), R = fx(box.r), T = fy(box.t), B = fy(box.b);
-    for (const it of tc.items){
-      if (!('str' in it) || !it.str) continue;
-      const t = pdfjsLib.Util.transform(vp.transform, it.transform), h = Math.hypot(t[2], t[3]) || 10;
-      const x0 = t[4] / vp.width, x1 = (t[4] + it.width) / vp.width, y0 = (t[5] - h) / vp.height, y1 = t[5] / vp.height;
-      if (x1 < L || x0 > R || y1 < T || y0 > B) continue;
+    for (const it of await S.textItems(anchorIdx + 1)){
+      if (it.x1 < L || it.x0 > R || it.y1 < T || it.y0 > B) continue;
+      const cy = (it.y0 + it.y1) / 2; if (cy < T || cy > B) continue;
       // keep only the characters whose position falls inside the box
-      const n = it.str.length; let s = '';
-      for (let i = 0; i < n; i++){ const cx = x0 + (x1 - x0) * (i + .5) / n; if (cx >= L && cx <= R) s += it.str[i]; }
-      out += s + (it.hasEOL ? ' ' : '');
+      const chars = [...it.str], n = chars.length; let s = '';
+      for (let i = 0; i < n; i++){
+        const cx = it.cx ? it.cx[i] : it.x0 + (it.x1 - it.x0) * (i + .5) / n;
+        if (cx >= L && cx <= R) s += chars[i];
+      }
+      if (s) out += (out && it.sep ? ' ' : '') + s;
     }
   } else {
     const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: n => /\S/.test(n.data) ? 1 : 3 });

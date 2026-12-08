@@ -5,6 +5,7 @@
 | 형식 | 표시 방식 |
 |---|---|
 | PDF | 원본 그대로 (pdf.js) · 한글 글꼴 맵 내장 |
+| HWP · HWPX (한글) | 쪽 모양 그대로 (rhwp, Rust+WebAssembly) · 표·그림·머리말/꼬리말·다단 |
 | PPTX | 슬라이드 모양 그대로 (도형·이미지·표·차트) · 슬라이드쇼 |
 | DOCX | 페이지 모양 그대로 (표·이미지·머리글/바닥글) |
 | XLSX · XLS · CSV · ODS | 표 + 시트 탭 · 병합 셀 · 한글 XLS(cp949) |
@@ -35,6 +36,7 @@
   - `lib/pdfjs` pdf.js 3.11.174 (Apache-2.0)
   - `lib/pptx-preview.umd.js` pptx-preview 1.0.7 (ISC)
   - `lib/docx-preview.min.js` docx-preview 0.3.6 + `lib/jszip.min.js` 3.10.1 (Apache-2.0 / MIT)
+  - `lib/rhwp` @rhwp/core 0.9.2 (MIT) – HWP 5.0 / HWPX / HWP 3 파서·렌더러
   - `lib/xlsx.full.min.js` SheetJS CE 0.18.5 (Apache-2.0) – XLS/XLSX/CSV, DOC·PPT용 OLE 읽기
   - `reader.js` 소리 내어 읽기 · `notes.js` 검토 의견
 - `ReadAloudService.java` – 화면이 꺼져도 읽기를 이어가는 미디어 알림 서비스
