@@ -37,14 +37,20 @@ function segment(text){
     }
     out.push([a, b]);
   }
+  // "1." / "가." / "(2)" list markers are not sentences: join them to what follows
+  for (let i = out.length - 2; i >= 0; i--){
+    const t = text.slice(out[i][0], out[i][1]);
+    if (/^[(\[]?[0-9A-Za-z가-힣ⅰ-ⅹⅠ-Ⅹ①-⑳]{1,2}[.)\]]$/.test(t)){ out[i][1] = out[i + 1][1]; out.splice(i + 1, 1); }
+  }
   return out;
 }
 
-function units(){ return S.kind === 'pdf' ? S.pages : 1; }
+const paged = () => !!S.textItems; // PDF and HWP: text comes per page with positions
+function units(){ return paged() ? S.pages : 1; }
 
 async function getUnit(u){
   if (R.cache.has(u)) return R.cache.get(u);
-  const list = S.kind === 'pdf' ? await pdfSentences(u + 1) : domSentences();
+  const list = paged() ? await pageSentences(u + 1) : domSentences();
   R.cache.set(u, list); return list;
 }
 
@@ -87,19 +93,14 @@ function domSentences(){
   return out;
 }
 
-// PDF: text layer of one page; highlight rectangles are stored as fractions of the page
-async function pdfSentences(p){
-  const page = await S.pdf.getPage(p), vp = page.getViewport({ scale: 1 }), tc = await page.getTextContent();
-  let text = ''; const spans = []; let prev = null;
-  for (const it of tc.items){
-    if (!('str' in it)) continue;
-    const t = pdfjsLib.Util.transform(vp.transform, it.transform);
-    const h = Math.hypot(t[2], t[3]) || 10, x = t[4], y = t[5] - h * 0.85;
-    if (prev && Math.abs(t[5] - prev.base) > prev.h * 1.8) text += '\n';         // paragraph gap
-    else if (prev && prev.eol && !/\s$/.test(text)) text += ' ';
-    spans.push({ s: text.length, e: text.length + it.str.length,
-      r: [x / vp.width, y / vp.height, Math.max(it.width, 2) / vp.width, h * 1.15 / vp.height] });
-    text += it.str; prev = { base: t[5], h, eol: it.hasEOL };
+// PDF / HWP: positioned text of one page; highlight rectangles are fractions of the page
+async function pageSentences(p){
+  const items = await S.textItems(p);
+  let text = ''; const spans = [];
+  for (const it of items){
+    if (it.sep && text && !(it.sep === ' ' && /\s$/.test(text))) text += it.sep;
+    spans.push({ s: text.length, e: text.length + it.str.length, r: [it.x0, it.y0, it.x1 - it.x0, it.y1 - it.y0] });
+    text += it.str;
   }
   return segment(text).map(([a, z]) => ({
     text: text.slice(a, z).replace(/\s+/g, ' '), page: p,
@@ -207,7 +208,7 @@ async function startPoint(){
     api.toast('지난번에 읽던 곳부터 이어서 읽어요.');
     return [s.unit, s.idx];
   }
-  if (S.kind === 'pdf') return [Math.max(0, S.current - 1), 0];
+  if (paged()) return [Math.max(0, S.current - 1), 0];
   const list = await getUnit(0), sr = stage.getBoundingClientRect();
   const i = list.findIndex(s => s.range && s.range.getBoundingClientRect().bottom > sr.top + 10);
   return [0, Math.max(0, i)];
@@ -229,7 +230,7 @@ function closePanel(){
 async function startAt(x, y){
   if (!S.kind) return;
   let unit = 0, list, best = -1, bestD = Infinity;
-  if (S.kind === 'pdf'){
+  if (paged()){
     const el = document.elementFromPoint(x, y); const pg = el && el.closest && el.closest('.page');
     if (!pg) return;
     unit = Array.prototype.indexOf.call(S.pageEls(), pg);
@@ -270,7 +271,7 @@ async function startAt(x, y){
 
 // re-rendering (zoom, sheet tabs) replaces DOM nodes: rebuild and re-mark
 window.addEventListener('viewer:relayout', async () => {
-  if (S.kind !== 'pdf') R.cache.clear();
+  if (!paged()) R.cache.clear();
   if (!R.open || !R.cur) return;
   const list = await getUnit(R.unit);
   R.cur = list[Math.min(R.idx, list.length - 1)] || null; mark(R.cur);

@@ -72,7 +72,7 @@ import java.util.concurrent.Future;
 public class MainActivity extends Activity implements ReadAloudService.Commands {
     static final String HOST = "appassets.androidplatform.net";
     static final long MAX_BYTES = 200L * 1024 * 1024;
-    static final String[] SUPPORTED = {"pdf", "pptx", "docx", "xlsx", "xlsm", "xls", "csv", "ods", "doc", "ppt", "txt"};
+    static final String[] SUPPORTED = {"pdf", "hwp", "hwpx", "pptx", "docx", "xlsx", "xlsm", "xls", "csv", "ods", "doc", "ppt", "txt"};
 
     // colours are swapped by applyTheme(); names are kept from v1 (WHITE = main text colour)
     int BG, CARD, WHITE, MUTED;
@@ -303,7 +303,7 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
         openButton.setTextColor(0xffffffff);
         list.addView(openButton, new LinearLayout.LayoutParams(-1, dp(60)));
 
-        TextView kinds = label("PDF · PPTX · DOCX · XLSX · XLS · CSV · TXT\n예전 DOC · PPT는 글자만 표시", 13, MUTED);
+        TextView kinds = label("PDF · 한글(HWP · HWPX) · PPTX · DOCX · XLSX · XLS · CSV · TXT\n예전 DOC · PPT는 글자만 표시", 13, MUTED);
         kinds.setGravity(Gravity.CENTER);
         kinds.setPadding(0, dp(10), 0, dp(18));
         list.addView(kinds);
@@ -358,7 +358,9 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 "application/vnd.ms-excel", "application/msword", "application/vnd.ms-powerpoint",
-                "application/vnd.oasis.opendocument.spreadsheet", "application/octet-stream"});
+                "application/vnd.oasis.opendocument.spreadsheet", "application/octet-stream",
+                "application/x-hwp", "application/haansofthwp", "application/vnd.hancom.hwp",
+                "application/vnd.hancom.hwpx", "application/haansofthwpx", "application/hwp+zip"});
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(i, REQ_PICK);
     }
@@ -463,6 +465,8 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
         String m = getContentResolver().getType(u);
         if (m == null) return "";
         if (m.equals("application/pdf")) return "pdf";
+        if (m.contains("hwpx") || m.equals("application/hwp+zip")) return "hwpx";
+        if (m.contains("hwp")) return "hwp";
         if (m.contains("presentationml")) return "pptx";
         if (m.contains("wordprocessingml")) return "docx";
         if (m.contains("spreadsheetml")) return "xlsx";
@@ -550,11 +554,13 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
             if (in.read(h) < 4) throw new IOException("지원하지 않는 파일이에요.");
         }
         if (h[0] == '%' && h[1] == 'P' && h[2] == 'D' && h[3] == 'F') return "pdf";
+        if (h[0] == 'H' && h[1] == 'W' && h[2] == 'P' && h[3] == ' ') return "hwp"; // HWP 3.x
         if (h[0] == 'P' && h[1] == 'K') {
             try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(f)) {
                 if (z.getEntry("ppt/presentation.xml") != null) return "pptx";
                 if (z.getEntry("word/document.xml") != null) return "docx";
                 if (z.getEntry("xl/workbook.xml") != null) return "xlsx";
+                if (z.getEntry("Contents/section0.xml") != null || z.getEntry("Contents/content.hpf") != null) return "hwpx";
             }
         }
         throw new IOException("파일 이름으로 종류를 알 수 없어요. 이름 끝에 .pdf, .pptx 같은 확장자가 있어야 해요.");
@@ -606,7 +612,13 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 WebResourceResponse res = loader.shouldInterceptRequest(r.getUrl());
-                if (res != null) return res;
+                if (res != null) {
+                    String path = r.getUrl().getPath();
+                    // WebAssembly must be served as such to compile while it downloads
+                    if (path != null && path.endsWith(".wasm")) res.setMimeType("application/wasm");
+                    else if (path != null && (path.endsWith(".js") || path.endsWith(".mjs"))) res.setMimeType("text/javascript");
+                    return res;
+                }
                 // nothing leaves the phone
                 return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked", null, new ByteArrayInputStream(new byte[0]));
             }
@@ -654,7 +666,7 @@ public class MainActivity extends Activity implements ReadAloudService.Commands 
         @JavascriptInterface public void loaded(String kind, String pages) {
             ui(() -> {
                 String k = kind.toUpperCase(Locale.ROOT);
-                if (k.equals("SHEET")) k = activeExt == null ? "표" : activeExt.toUpperCase(Locale.ROOT);
+                if ((k.equals("SHEET") || k.equals("HWP")) && activeExt != null && !activeExt.isEmpty()) k = activeExt.toUpperCase(Locale.ROOT);
                 int n = 0;
                 try { n = Integer.parseInt(pages); } catch (NumberFormatException ignored) { }
                 status.setText(k + (n > 1 ? " · " + n + (k.equals("PPTX") || k.equals("PPT") ? "장" : "쪽") : "") + " · 두 손가락으로 확대");

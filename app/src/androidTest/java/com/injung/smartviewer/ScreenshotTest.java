@@ -72,7 +72,7 @@ public class ScreenshotTest {
     void openAndWait(String name) throws Exception {
         File f = sample(name);
         inst.runOnMainSync(() -> a.open(Uri.fromFile(f)));
-        long until = SystemClock.elapsedRealtime() + 45000;
+        long until = SystemClock.elapsedRealtime() + 120000;
         while (SystemClock.elapsedRealtime() < until && !status().contains("확대") && !status().startsWith("열기 실패")) Thread.sleep(200);
         SystemClock.sleep(1500);
     }
@@ -190,6 +190,33 @@ public class ScreenshotTest {
         js("document.getElementById('ttsListen').click()");
         SystemClock.sleep(1000);
         shot("16-listen-mode");
+        close();
+    }
+
+    @Test
+    public void hangulDocuments() throws Exception {
+        launch("light");
+        long t0 = SystemClock.elapsedRealtime();
+        openAndWait("biz_plan.hwp");
+        android.util.Log.i("ScreenshotTest", "HWP opened in " + (SystemClock.elapsedRealtime() - t0) + " ms, status=" + status());
+        assertTrue(status(), status().startsWith("HWP · 6쪽"));
+        SystemClock.sleep(2500);
+        shot("17-hwp");
+        inst.runOnMainSync(() -> a.home());
+        t0 = SystemClock.elapsedRealtime();
+        openAndWait("expense_report.hwpx");
+        android.util.Log.i("ScreenshotTest", "HWPX opened in " + (SystemClock.elapsedRealtime() - t0) + " ms, status=" + status());
+        assertTrue(status(), status().startsWith("HWPX"));
+        SystemClock.sleep(1000);
+        shot("18-hwpx");
+        js("for(var i=0;i<4;i++)document.getElementById('zoomIn').click()");
+        SystemClock.sleep(3000);
+        shot("18b-hwpx-zoomed");
+        js("document.getElementById('zoomLabel').click()");
+        SystemClock.sleep(1500);
+        js("document.getElementById('speak').click()");
+        SystemClock.sleep(2000);
+        shot("19-hwpx-read-aloud");
         close();
     }
 

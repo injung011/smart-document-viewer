@@ -140,34 +140,21 @@ function fitZoom(){ setZoom(S.fit, 0, 0); stage.scrollLeft = 0; }
 })();
 
 // ================= PDF =================
-async function openPdf(buf){
-  await loadScript('lib/pdfjs/pdf.min.js');
-  pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdfjs/pdf.worker.min.js';
-  setLoading('PDF 여는 중…');
-  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buf), cMapUrl: 'lib/pdfjs/cmaps/', cMapPacked: true,
-    standardFontDataUrl: 'lib/pdfjs/standard_fonts/', isEvalSupported: false }).promise;
-  S.kind = 'pdf'; S.pages = pdf.numPages; S.pdf = pdf;
-  const sizes = [];
-  for (let i = 1; i <= pdf.numPages; i++){
-    const p = await pdf.getPage(i); const v = p.getViewport({ scale: 1 }); sizes.push([v.width, v.height]);
-    if (i % 50 === 0){ setLoading('페이지 준비 중… ' + i + ' / ' + pdf.numPages); await yieldUI(); }
-  }
+// ---- shared paged-canvas view (PDF and HWP): lazy drawing, sharp zoom, memory cap
+// sizes: [[w,h]] in CSS px at zoom 1; render(n, scale) -> canvas sized for that scale
+function pagedCanvas(sizes, render){
   const maxW = Math.max(...sizes.map(s => s[0]));
   S.fit = S.zoom = (viewW() - 16) / maxW;
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
   let gen = 0, renderObs;
   S.pageEls = () => content.querySelectorAll('.page');
-
   async function draw(div, g){
-    const n = +div.dataset.n, page = await pdf.getPage(n);
-    if (g !== gen || !div.isConnected) return;
+    const n = +div.dataset.n, [w, h] = sizes[n - 1];
     // cap the bitmap at ~16 MP so huge zooms don't exhaust memory
-    let scale = S.zoom * dpr; const v1 = page.getViewport({ scale: 1 });
-    scale = Math.min(scale, Math.sqrt(16e6 / (v1.width * v1.height)));
-    const vp = page.getViewport({ scale });
-    const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
-    await page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp }).promise.catch(() => {});
-    if (g !== gen || !div.isConnected) return;
+    const scale = Math.min(S.zoom * dpr, Math.sqrt(16e6 / (w * h)));
+    let c;
+    try { c = await render(n, scale); } catch (e) { console.error(e); return; }
+    if (g !== gen || !div.isConnected || !c) return;
     div.querySelector('canvas')?.remove(); div.prepend(c); div.dataset.z = S.zoom;
   }
   function layout(){
@@ -192,14 +179,104 @@ async function openPdf(buf){
   }
   S.apply = async () => { layout(); };
   S.show = async (n, W, H, box) => {
-    const page = await pdf.getPage(n); const v1 = page.getViewport({ scale: 1 });
-    const s = Math.min(W / v1.width, H / v1.height), vp = page.getViewport({ scale: s * dpr });
-    const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
-    c.style.width = vp.width / dpr + 'px'; c.style.height = vp.height / dpr + 'px';
-    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    const [w, h] = sizes[n - 1], s = Math.min(W / w, H / h);
+    const c = await render(n, s * dpr);
+    c.style.width = w * s + 'px'; c.style.height = h * s + 'px';
     box.replaceChildren(c);
   };
   layout();
+}
+
+// Text with positions, shared by read-aloud and comments.
+// S.textItems(page) -> [{ str, x0, y0, x1, y1 (fractions of the page), cx?: [char centre x], sep: '' | ' ' | '\n' }]
+
+// ================= PDF =================
+async function openPdf(buf){
+  await loadScript('lib/pdfjs/pdf.min.js');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdfjs/pdf.worker.min.js';
+  setLoading('PDF 여는 중…');
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buf), cMapUrl: 'lib/pdfjs/cmaps/', cMapPacked: true,
+    standardFontDataUrl: 'lib/pdfjs/standard_fonts/', isEvalSupported: false }).promise;
+  S.kind = 'pdf'; S.pages = pdf.numPages; S.pdf = pdf;
+  const sizes = [];
+  for (let i = 1; i <= pdf.numPages; i++){
+    const p = await pdf.getPage(i); const v = p.getViewport({ scale: 1 }); sizes.push([v.width, v.height]);
+    if (i % 50 === 0){ setLoading('페이지 준비 중… ' + i + ' / ' + pdf.numPages); await yieldUI(); }
+  }
+  S.textItems = async n => {
+    const page = await pdf.getPage(n), vp = page.getViewport({ scale: 1 }), tc = await page.getTextContent();
+    const out = []; let prev = null;
+    for (const it of tc.items){
+      if (!('str' in it) || !it.str) continue;
+      const t = pdfjsLib.Util.transform(vp.transform, it.transform), h = Math.hypot(t[2], t[3]) || 10;
+      let sep = '';
+      if (prev && Math.abs(t[5] - prev.base) > prev.h * 1.8) sep = '\n';      // paragraph gap
+      else if (prev && prev.eol) sep = ' ';
+      out.push({ str: it.str, sep, x0: t[4] / vp.width, x1: (t[4] + Math.max(it.width, 2)) / vp.width,
+        y0: (t[5] - h * 0.85) / vp.height, y1: (t[5] + h * 0.3) / vp.height });
+      prev = { base: t[5], h, eol: it.hasEOL };
+    }
+    return out;
+  };
+  pagedCanvas(sizes, async (n, scale) => {
+    const page = await pdf.getPage(n), vp = page.getViewport({ scale });
+    const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    await page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp }).promise.catch(() => {});
+    return c;
+  });
+  return { slideshow: true };
+}
+
+// ================= HWP / HWPX (rhwp, Rust + WebAssembly) =================
+async function openHwp(buf){
+  setLoading('한글 엔진 준비 중… (처음 몇 초 걸려요)');
+  // the engine measures text through the browser's fonts
+  let mctx = null, mfont = '';
+  globalThis.measureTextWidth = (font, text) => {
+    if (!mctx) mctx = document.createElement('canvas').getContext('2d');
+    if (font !== mfont){ mctx.font = font; mfont = font; }
+    return mctx.measureText(text).width;
+  };
+  const m = await import('./lib/rhwp/rhwp.js');
+  await m.default({ module_or_path: new URL('lib/rhwp/rhwp_bg.wasm', location.href) });
+  setLoading('한글 문서 여는 중…'); await yieldUI();
+  let doc;
+  try { doc = new m.HwpDocument(new Uint8Array(buf)); }
+  catch (e){
+    const msg = String(e && e.message || e);
+    throw new Error(/password|암호|encrypt/i.test(msg) ? '암호가 걸린 한글 문서는 열 수 없어요.' : '한글 문서를 읽지 못했어요. (' + msg.slice(0, 120) + ')');
+  }
+  S.kind = 'hwp'; S.hwp = doc; S.pages = doc.pageCount();
+  if (!S.pages) throw new Error('빈 한글 문서예요.');
+  const sizes = [];
+  for (let i = 0; i < S.pages; i++){
+    let w = 793.7, h = 1122.5;
+    try { const info = JSON.parse(doc.getPageInfo(i)); w = info.width || w; h = info.height || h; } catch (e) {}
+    sizes.push([w, h]);
+  }
+  S.textItems = async n => {
+    const [W, H] = sizes[n - 1]; let runs = [];
+    try { runs = JSON.parse(doc.getPageTextLayout(n - 1)).runs || []; } catch (e) {}
+    const out = []; let prev = null;
+    for (const r of runs){
+      if (!r.text) continue;
+      let sep = '';
+      if (prev && (r.paraIdx !== prev.paraIdx || r.secIdx !== prev.secIdx)) sep = '\n';
+      else if (prev && Math.abs(r.y - prev.y) > prev.h * 0.5) sep = ' ';                    // wrapped line
+      else if (prev && (r.x < prev.x || r.x - (prev.x + prev.w) > prev.h * 0.6)) sep = ' ';  // next table cell / tab
+      const cx = Array.isArray(r.charX) && r.charX.length === [...r.text].length + 1
+        ? r.charX.slice(0, -1).map((x, i) => (r.x + (x + r.charX[i + 1]) / 2) / W) : null;
+      out.push({ str: r.text, sep, x0: r.x / W, x1: (r.x + r.w) / W, y0: r.y / H, y1: (r.y + r.h) / H, cx });
+      prev = r;
+    }
+    return out;
+  };
+  pagedCanvas(sizes, async (n, scale) => {
+    const c = document.createElement('canvas');
+    doc.renderPageToCanvas(n - 1, c, scale);
+    await yieldUI();
+    return c;
+  });
   return { slideshow: true };
 }
 
@@ -496,10 +573,10 @@ document.addEventListener('keydown', e => {
 });
 let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => {
   if (!$('show').hidden) return renderShow();
-  if (S.kind === 'pdf' || S.kind === 'pptx'){ const r = S.zoom / S.fit; reFit().then(() => setZoom(S.fit * r)); }
+  if (S.kind === 'pdf' || S.kind === 'hwp' || S.kind === 'pptx'){ const r = S.zoom / S.fit; reFit().then(() => setZoom(S.fit * r)); }
 }, 300); });
 async function reFit(){
-  if (S.kind === 'pdf'){ const w = parseFloat(S.pageEls()[0]?.style.width) / S.zoom || 1; S.fit = (viewW() - 16) / w; }
+  if (S.kind === 'pdf' || S.kind === 'hwp'){ const w = Math.max(...Array.from(S.pageEls(), el => parseFloat(el.style.width))) / S.zoom || 1; S.fit = (viewW() - 16) / w; }
 }
 
 // ---------- main ----------
@@ -529,6 +606,7 @@ async function main(){
   else if (ext === 'docx') opts = await openDocx(buf);
   else if (['xlsx','xlsm','xls','csv','ods'].includes(ext)) opts = await openSheet(buf);
   else if (ext === 'doc' || ext === 'ppt') opts = await openLegacy(buf, ext);
+  else if (ext === 'hwp' || ext === 'hwpx') opts = await openHwp(buf);
   else if (ext === 'txt') opts = await openText(buf);
   else throw new Error('지원하지 않는 파일 형식이에요: ' + (ext || '알 수 없음'));
   done(); showBar(opts || {});

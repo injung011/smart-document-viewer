@@ -53,6 +53,12 @@
                 <data android:mimeType="text/plain" />
                 <data android:mimeType="text/csv" />
                 <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="application/x-hwp" />
+                <data android:mimeType="application/haansofthwp" />
+                <data android:mimeType="application/vnd.hancom.hwp" />
+                <data android:mimeType="application/vnd.hancom.hwpx" />
+                <data android:mimeType="application/haansofthwpx" />
+                <data android:mimeType="application/hwp+zip" />
                 <data android:mimeType="application/haansoftpptx" />
                 <data android:mimeType="application/haansoftdocx" />
                 <data android:mimeType="application/haansoftxlsx" />
@@ -70,6 +76,24 @@
                 <data android:mimeType="application/msword" />
                 <data android:mimeType="text/plain" />
                 <data android:mimeType="text/csv" />
+                <data android:mimeType="application/x-hwp" />
+                <data android:mimeType="application/haansofthwp" />
+                <data android:mimeType="application/vnd.hancom.hwp" />
+                <data android:mimeType="application/vnd.hancom.hwpx" />
+                <data android:mimeType="application/haansofthwpx" />
+            </intent-filter>
+            <!-- many apps hand over .hwp/.hwpx files without a proper type: match by name -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:pathPattern=".*\\.hwp" />
+                <data android:pathPattern=".*\\.hwpx" />
+                <data android:pathPattern=".*\\..*\\.hwp" />
+                <data android:pathPattern=".*\\..*\\.hwpx" />
             </intent-filter>
         </activity>
         <service
