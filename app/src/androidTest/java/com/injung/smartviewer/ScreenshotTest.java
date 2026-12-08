@@ -200,6 +200,7 @@ public class ScreenshotTest {
         openAndWait("biz_plan.hwp");
         android.util.Log.i("ScreenshotTest", "HWP opened in " + (SystemClock.elapsedRealtime() - t0) + " ms, status=" + status());
         assertTrue(status(), status().startsWith("HWP · 6쪽"));
+        SystemClock.sleep(2500);
         shot("17-hwp");
         inst.runOnMainSync(() -> a.home());
         t0 = SystemClock.elapsedRealtime();
@@ -208,6 +209,11 @@ public class ScreenshotTest {
         assertTrue(status(), status().startsWith("HWPX"));
         SystemClock.sleep(1000);
         shot("18-hwpx");
+        js("for(var i=0;i<4;i++)document.getElementById('zoomIn').click()");
+        SystemClock.sleep(3000);
+        shot("18b-hwpx-zoomed");
+        js("document.getElementById('zoomLabel').click()");
+        SystemClock.sleep(1500);
         js("document.getElementById('speak').click()");
         SystemClock.sleep(2000);
         shot("19-hwpx-read-aloud");
